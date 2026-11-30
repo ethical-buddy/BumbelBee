@@ -6,6 +6,7 @@
 #include "netfs.h"
 #include "pit.h"
 #include "power.h"
+#include "serial.h"
 #include "sched.h"
 #include "string.h"
 #include "trace.h"
@@ -30,6 +31,20 @@ static u32 log_count;
 static u32 viewport_offset;
 static size_t row;
 static size_t col;
+
+static const char *const boot_phases[] = {
+    "BIOS boot sector",
+    "Stage 2 disk loader",
+    "Kernel entry in x86_64 long mode",
+    "Physical memory + address space",
+    "GDT / TSS / CPU tables",
+    "PIC / PIT / keyboard / mouse",
+    "Scheduler + kernel workloads",
+    "Trace journal + VFS + storage",
+    "Interactive shell ready"
+};
+
+#define BOOT_PHASE_COUNT ((u32)(sizeof(boot_phases) / sizeof(boot_phases[0])))
 
 static void put_at(size_t r, size_t c, char ch, u8 attr) {
     VGA[r * SCREEN_W + c] = ((u16)attr << 8) | (u8)ch;
@@ -287,6 +302,53 @@ void console_init(void) {
     row = 0;
     col = 0;
     log_reset();
+}
+
+void console_boot_begin(void) {
+    for (size_t i = 0; i < SCREEN_W * SCREEN_H; ++i) {
+        VGA[i] = ((u16)0x07 << 8) | ' ';
+    }
+    write_at(1, 1, "+----------------------------------------------------------------------------+", 0x0b);
+    write_at(2, 2, "|  BUMBELBEE     /     KERNEL STARTUP SEQUENCE                              |", 0x0b);
+    write_at(3, 2, "|  BIOS  >  STAGE 2  >  LONG MODE  >  KERNEL                                |", 0x0b);
+    write_at(4, 1, "+----------------------------------------------------------------------------+", 0x0b);
+    write_at(20, 4, "Hardware path: BIOS disk  |  E820 memory map  |  x86_64", 0x08);
+    write_at(21, 4, "Research kernel: traceable workloads  |  file-modeled network", 0x08);
+    console_boot_progress(2);
+}
+
+void console_boot_progress(u32 phase) {
+    u32 completed;
+    u32 bar_width = 12;
+    /* Boot ke time yahin tak aaye, bas current phase dikhao. */
+    if (phase > BOOT_PHASE_COUNT) {
+        phase = BOOT_PHASE_COUNT;
+    }
+    completed = phase;
+    write_at(6, 5, "BOOT PHASES", 0x0f);
+    write_at(6, 55, "PROGRESS", 0x0f);
+    for (u32 i = 0; i < bar_width; ++i) {
+        put_at(6, 65 + i, i < (completed * bar_width) / BOOT_PHASE_COUNT ? '#' : '.',
+               i < (completed * bar_width) / BOOT_PHASE_COUNT ? 0x0a : 0x08);
+    }
+    for (u32 i = 0; i < BOOT_PHASE_COUNT; ++i) {
+        u32 r = 8 + i;
+        const char *state = i < phase ? "[ OK ]" : (i == phase ? "[ ... ]" : "[  -- ]");
+        u8 attr = i < phase ? 0x0a : (i == phase ? 0x0e : 0x08);
+        write_at(r, 7, state, attr);
+        write_at(r, 16, boot_phases[i], attr);
+    }
+    write_at(19, 5, "A small kernel, bringing each subsystem online in sequence.", 0x07);
+    if (phase < BOOT_PHASE_COUNT) {
+        serial_printf("BOOT %u/%u %s\n", phase + 1, BOOT_PHASE_COUNT, boot_phases[phase]);
+    }
+}
+
+void console_boot_finish(void) {
+    console_boot_progress(BOOT_PHASE_COUNT);
+    write_at(8 + BOOT_PHASE_COUNT - 1, 7, "[ READY ]", 0x0a);
+    write_at(18, 5, "ALL SYSTEMS ONLINE   /   SERIAL LOG ACTIVE   /   SHELL READY", 0x0b);
+    serial_printf("BOOT %u/%u READY\n", BOOT_PHASE_COUNT, BOOT_PHASE_COUNT);
 }
 
 void console_putc(char c) {

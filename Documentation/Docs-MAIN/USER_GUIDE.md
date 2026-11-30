@@ -1,388 +1,93 @@
-# BB User And Research Guide
+# User and Research Guide
 
-## Overview
+This guide gives the short tour of BumbelBee (BB): what boots, what can be tried from the shell, and where the prototype stops. The [Command Manual](COMMAND_MANUAL.md) has the full command reference; the [Architecture notes](ARCHITECTURE.md) explain the implementation boundaries in more detail.
 
-`BB` is a compact 64-bit hobby operating system and replay-oriented research platform. It boots through a BIOS pipeline, enters x86_64 long mode, runs a monolithic kernel, exposes a shell, records nondeterministic execution events, and stores trace sessions on disk for later inspection and replay validation.
+## What BB is
 
-It is built for two parallel goals:
+BB is a compact 64-bit monolithic research kernel that boots through a BIOS path into an interactive shell. It is a place to explore kernel-visible behavior: interrupts, task scheduling, file interfaces, traces, packet handling, and small user-mode transitions.
 
-- OS construction and experimentation
-- Trace-and-replay research for exploit and behavior reconstruction
+The distinctive part is how these ideas meet in one project. Selected events can be recorded and replayed for built-in workloads; the packet experiment is exposed as files under `/net`; a live benchmark compares batching policies; and an optional QEMU mesh demonstrates a job and RAM object moving between two guests.
 
-## Why This OS Exists
+The replay, power, and `/net` numbers are useful because the kernel computes them from each run. They are software experiment results, not claims about physical energy or arbitrary application replay.
 
-The system is designed to answer a practical research question:
+## Boot path
 
-How much kernel-visible nondeterminism must be captured in order to reproduce a system execution later with high fidelity?
+The machine starts in the BIOS boot sector. Stage 2 reads the E820 memory map, enables the required CPU modes, prepares page tables, loads the kernel, and transfers control to x86-64 entry code. The kernel brings up memory accounting, interrupt handling, the timer, task support, trace storage, and the shell.
 
-Instead of treating the OS only as an environment for programs, `BB` treats the OS itself as an observation point. Interrupts, scheduling choices, input events, and fault behavior can be recorded and examined later.
+The VGA console shows these phases as they happen. The serial console prints the same milestones, so the sequence can be recorded even without a graphical window.
 
-## Main Benefits
+## Kernel and hardware at a glance
 
-- Small enough to understand end to end
-- Direct boot path from BIOS to 64-bit kernel
-- Centralized interrupt and tracing points
-- Persistent trace sessions across reboot
-- Built-in workloads for repeatable experiments
-- Shell-first workflow for demos and measurement
+The kernel is monolithic. Its current device path includes VGA text output, COM1 serial, PIT timer interrupts, the legacy PIC, PS/2 keyboard and mouse state, ATA PIO storage, and an opt-in legacy VirtIO-Net driver for the cluster targets.
 
-## Architecture Summary
+The scheduler and memory allocator are intentionally small. BB has kernel tasks and user-address-space groundwork, but it is not a multi-user OS and its scheduler does not bring up additional CPUs. `smpinfo` shows what the kernel discovered and which CPUs are actually online.
 
-### Boot architecture
+## Files as the operator interface
 
-1. Stage 1 bootloader
-   Loads stage 2 from disk using BIOS disk interrupts.
-2. Stage 2 loader
-   Enables A20, reads the BIOS E820 memory map, loads the kernel image, installs the GDT, enables protected mode and long mode, creates page tables, and jumps into the 64-bit kernel.
-3. 64-bit kernel
-   Initializes memory, interrupt handling, scheduler, tracing, filesystem, and shell services.
+The VFS exposes kernel state and experiments through a few paths:
 
-### Kernel model
+- `/proc` exposes task and address-space information.
+- `/trace` lists saved sessions and trace data.
+- `/bin` contains the small file-backed executable images.
+- `/net` exposes the loopback packet experiment through reads and writes.
 
-The kernel is monolithic. Core services run in one address space. Tasks are lightweight kernel processes with separate stacks and explicit lifecycle states. The system currently uses a cooperative round-robin scheduler with timer-driven accounting on a single CPU. SMP groundwork is present through CPUID detection, APIC discovery, per-CPU tables, and spinlock infrastructure, but only the bootstrap processor is online right now.
+For example, `write /net/tx hello` transmits a simulated loopback packet, while `cat /net/stats` shows its counters. This path is deliberately not the same as the QEMU Ethernet device used by the cluster.
 
-### Hardware support
+## Tracing and replay
 
-- VGA text mode output
-- Serial console I/O
-- PIT timer interrupts
-- PIC interrupt routing
-- PS/2 keyboard interrupts
-- ATA PIO disk access
+The trace recorder captures selected kernel events with IDs, PIT ticks, task IDs, event-specific values, and a cause ID where the kernel knows the relationship. Trace sessions can be stored on disk, inspected after reboot, and exported as structured records.
 
-The PS/2 keyboard path now tracks shift modifiers, so shifted symbols such as `_` are accepted through keyboard input. The shell also handles backspace/delete correctly for interactive editing. A virtual packet filesystem under `/net` exposes packet transmit/receive as file operations.
-The console now keeps scrollback history. Use `PageUp` and `PageDown` to move through older output, `Home` to jump to the oldest visible history, and `End` to return to the live prompt. A basic PS/2 mouse path is also initialized in QEMU and exposed through `mouse status`.
+The built-in `attack`, `sysload`, `lifecycle`, and `netburst` profiles are controlled experiments. BB can rerun those profiles and compare the new event stream with the saved one. If a comparison changes, the replay report identifies the first mismatch. This is a practical replay lab, not complete deterministic replay of any program or all physical input.
 
-### Power-aware CPU wakeup reduction
+`trace export <id>` feeds `tools/trace_viewer.py`, which creates a standalone HTML timeline. The timeline groups events by task and draws cause arrows when the trace contains a parent relationship.
 
-`BB` now includes a small power manager adapted from the separate `RESEARCH-OS` prototype. The original design there is best described as CPU wakeup reduction through interrupt coalescing and delayed low-priority work, not as a memory-saving algorithm.
+## Power policy experiment
 
-In `BB`, that idea was advanced into two visible kernel policies:
+The power subsystem batches keyboard delivery and `/net` transmit work. `power perf`, `power balanced`, and `power saver` select the policy. `power bench [writes]` then generates payloads and runs comparable trials under all three modes.
 
-- keyboard input can be delivered immediately or coalesced for a short interval
-- `/net/tx` packet writes can be transmitted immediately or flushed in small batches
+The output includes TX/RX counts, drops, service activations, batches, PIT ticks, TSC cycles per write, and a checksum. Changing the write count or enabling `net fault drop-every N` changes the measured run. The counters measure work inside the guest; they do not measure watts or joules.
 
-The exposed modes are:
+## Two-guest resource mesh
 
-- `power perf`
-  minimize latency and flush immediately
-- `power balanced`
-  reduce some wakeups with little interactivity loss
-- `power saver`
-  use more aggressive batching for measurement and demonstration
+The optional `make cluster-node1` and `make cluster-node2` targets start two QEMU guests connected by host-local UDP endpoints. Inside the guests, legacy VirtIO-Net carries Ethernet frames with a small BumbelBee protocol.
 
-This makes `BB` useful for studying responsiveness versus wakeup cost inside a kernel you can actually read and explain.
+The current mesh demonstrates three concrete actions:
 
-## Replay And Tracing Model
+1. Heartbeats discover peers and advertise a free-RAM estimate and CPU count.
+2. `cluster run primes 1000` splits the calculation between the coordinator and online peers; the expected result is 168.
+3. `cluster put key value` copies a bounded object into peer RAM, and `cluster get key` can fetch a missing local object from a peer.
 
-The replay subsystem records events that represent execution-relevant nondeterminism and system control flow.
+The object cache is volatile. There is no shared address space, persistent replicated disk, arbitrary process migration, or general guest TCP/IP stack. See [Cluster Lab](CLUSTER_LAB.md) for the two-window setup and screen-record sequence.
 
-Current event classes:
+## Suggested first session
 
-- IRQ delivery
-- Keyboard input
-- Scheduler switches
-- Shell actions
-- Page faults
-- Synthetic workload activity
+Build and boot from a Linux host:
 
-Each event stores:
+```sh
+make all
+make run-window
+```
 
-- Event ID
-- Timestamp
-- PID
-- Event type
-- Two metadata fields
+At `BB>`, try:
 
-When a trace is stopped, the kernel stores:
+```text
+help
+meminfo
+power bench 128
+net fault drop-every 3
+demo record netburst
+trace list
+```
 
-- Session ID
-- Recording start tick
-- Recording duration
-- Event count
-- Session size
-- Sequence hash
+Then start the two cluster targets in separate host terminals and follow [the cluster lab](CLUSTER_LAB.md). The manual has the exact syntax for these and the other shell commands.
 
-The current replay command is a trace-sequence replay validator. It loads a saved session, recomputes the trace hash, compares it to the stored hash, and prints the event sequence summary. This validates persistence and sequence fidelity even though full interrupt injection and exact control-flow reenactment are still future work.
+## What is deliberately still small
 
-## Filesystem Design
+- Replay is limited to selected built-in profiles; arbitrary hardware input is not captured and injected.
+- `/net` models loopback packets. The cluster is the separate VirtIO Ethernet experiment.
+- Power results are software activity counters, not physical energy readings.
+- The file system focuses on trace persistence and small executable images; it is not a general Unix file system.
+- The allocator is simple, and SMP groundwork does not mean multiple CPUs are online.
+- The cluster has one built-in distributed job and a bounded volatile object cache. It is not a production distributed OS.
 
-The on-disk filesystem is intentionally simple and trace-oriented.
-
-- A superblock lives at a fixed LBA
-- An inode table follows
-- Trace files are stored as contiguous extents in the data area
-
-Each inode records:
-
-- Whether it is in use
-- File type
-- Session ID
-- File size
-- Starting LBA
-- Sector count
-- Creation tick
-- Duration
-- Event count
-- Sequence hash
-
-This keeps persistence robust without introducing the complexity of a full general-purpose Unix filesystem.
-
-## Memory Model
-
-The kernel reads the E820 memory map at boot and computes total usable RAM. It then selects a usable physical memory region above 1 MiB and uses it as a bump-allocated page pool. This allocator is intentionally lightweight and suitable for kernel experimentation.
-
-`meminfo` reports:
-
-- Total usable RAM
-- Allocated page bytes
-- Free bytes remaining in the allocator window
-- Page fault count
-- Number of E820 regions
-- The current allocation window
-
-## Scheduler Model
-
-The scheduler manages kernel tasks with:
-
-- PID
-- Name
-- Execution state
-- Saved stack pointer
-- CPU tick accounting
-- Yield counters
-- Event counters
-
-Tasks are spawned by kernel subsystems such as `attack_sim`, `sysload`, and `lifecycle_test`. The shell remains the initial task and can yield to runnable workers.
-
-## Commands
-
-### `help`
-
-Prints the available shell commands one per line.
-
-### `man <topic>`
-
-Prints a built-in manual page for the chosen topic. Start with `man commands` or `man ping`.
-
-### `ls`
-
-Lists the root layout and the persistent `/trace` sessions known to the filesystem.
-`ls /net`, `ls /net/rx`, and `ls /net/config` inspect the virtual network filesystem tree.
-
-### `cat <path>`
-
-Reads a virtual path. Network paths currently include `/net/stats`, `/net/rx/last`, `/net/rx/queue`, `/net/config/loopback`, and `/net/explain`.
-
-### `write <path> <data>`
-
-Writes to a virtual path. Network paths currently include `/net/tx`, `/net/rx/inject`, and `/net/config/loopback`.
-
-### `open <path> <r|w|rw>`
-
-Opens a VFS path and returns a file descriptor.
-
-### `readfd <fd>`
-
-Reads from an open file descriptor.
-
-### `writefd <fd> <data>`
-
-Writes to an open file descriptor.
-
-### `close <fd>`
-
-Closes an open file descriptor.
-
-### `fork`
-
-Creates a child kernel task through the syscall ABI.
-
-### `execve <path> [arg]`
-
-Executes a program path through the syscall ABI. `/bin` entries are now file-backed, but the spawned-task `execve` path is still not a full POSIX executable loader. The stable shell-facing program paths are `run /bin/ping`, `run /bin/ps`, `run /bin/netstat`, and `run /bin/ring3demo`.
-
-### `waitpid <pid>`
-
-Waits for a task to reach zombie state.
-
-### `ping <target> [count]`
-
-Sends ICMP-like loopback probes over `/net/tx` and prints reply/loss summary. This path is implemented directly in the shell so it stays usable even while the deeper spawned-task exec path is still being refined.
-
-### `run /bin/ring3demo`
-
-Loads a disk-backed ELF image from `/bin/ring3demo`, maps it into an isolated user address-space window, enters ring3, services `int 0x80`, and returns to the shell cleanly.
-
-### `mouse status`
-
-Prints whether PS/2 mouse support is active, the current tracked coordinates, button state, and packet count.
-
-### `power status`
-
-Prints the current power profile and counters for wakeups, coalesced keyboard events, keyboard flushes, queued network transmissions, and transmit flushes.
-
-### `power perf`
-
-Switches to the low-latency profile. Keyboard input and network transmit traffic are flushed immediately.
-
-### `power balanced`
-
-Switches to the default mixed profile. This keeps the shell responsive while still reducing some wakeups.
-
-### `power saver`
-
-Switches to the more aggressive batching profile. This is the clearest mode for demonstrating the imported `RESEARCH-OS` algorithm family.
-
-### `sim [count]`
-
-Simulates a burst of small `/net/tx` writes using the current power mode, waits for the kernel to flush queued traffic, and then prints both the network deltas and the multiline power metrics.
-
-### `net send <payload>`
-
-Convenience wrapper for `write /net/tx <payload>`.
-
-### `net inject <payload>`
-
-Convenience wrapper for `write /net/rx/inject <payload>`.
-
-### `net loopback <0|1>`
-
-Enables or disables loopback packet reflection by writing `/net/config/loopback`.
-
-### `gui on`
-
-Enables the colored VGA terminal-style shell chrome with live counters for time, memory, tasks, trace state, network state, scroll position, and mouse state.
-
-### `gui off`
-
-Returns the console to plain VGA text mode.
-
-### `state`
-
-Prints a compact live kernel state snapshot including uptime ticks, current PID, replay status, and workload activity.
-
-### `posix status`
-
-Prints the current POSIX-compatibility status, including what Unix-like shell and namespace behavior is already implemented and what remains.
-
-### `perf`
-
-Prints a compact x86 performance matrix including timer, scheduler, trace, memory, filesystem, and network packet counters.
-
-### `explain <topic>`
-
-Prints a built-in explanation of a subsystem. Supported topics currently include `kernel`, `scheduler`, `trace`, `fs`, `replay`, `proc`, `smp`, `net`, and `posix`.
-
-### `smpinfo`
-
-Prints the current SMP groundwork state, including whether APIC-backed SMP support is detected, the discovered logical CPU count, online CPUs, BSP APIC ID, APIC base details, and the current per-CPU table entries.
-
-### `trace start`
-
-Starts recording a new trace session into the in-memory trace buffer.
-
-### `trace stop`
-
-Stops recording, computes trace metadata and hash, and persists the session to disk.
-
-### `trace list`
-
-Lists the sessions created during the current boot and prints:
-
-- Session ID
-- Event count
-- Byte size
-- Start tick
-- Duration
-- Sequence hash
-
-### `trace stats`
-
-Prints aggregate tracing metrics such as:
-
-- Total recorded events
-- Dropped events
-- Total bytes
-- Session count
-- Last recording duration
-- Last recording hash
-- Events per unit time estimate
-- Peak buffer utilization
-
-### `traceview <id>`
-
-Loads a trace session from disk and prints session metadata followed by a human-readable event summary.
-
-### `replay session <id>`
-
-Loads a session from disk, recomputes its hash, compares it with the stored value, and prints the replay summary. This is currently a deterministic trace validation replay rather than a full CPU-state replay.
-
-### `meminfo`
-
-Displays the memory allocator and page-fault statistics.
-
-### `irqstat`
-
-Shows interrupt counts by IRQ vector.
-
-### `attack_sim`
-
-Spawns a synthetic exploit-like kernel task. It emits workload trace events and yields repeatedly to make scheduler ordering visible in the trace.
-
-### `sysload`
-
-Spawns several worker tasks that generate mixed scheduling and workload activity to stress the tracing path.
-
-### `lifecycle_test`
-
-Spawns several short-lived child processes so you can observe process creation, running, exit, zombie state, and later slot reuse through `proc`.
-
-### `proc`
-
-Prints the live kernel task table with:
-
-- PID
-- Task name
-- State
-- CPU ticks
-- Yield count
-- Event count
-- Creation tick
-- Exit tick
-
-## Typical Research Workflow
-
-1. Boot the OS with QEMU.
-2. Run `trace start`.
-3. Run `attack_sim` or `sysload`.
-4. Run `trace stop`.
-5. Inspect the session with `trace list`.
-6. Read the event stream with `traceview <id>`.
-7. Validate it with `replay session <id>`.
-8. Reboot the OS and confirm the trace persists with `ls` and `traceview <id>`.
-
-## What It Is Good For
-
-- Learning 64-bit kernel bring-up
-- Studying interrupt and scheduler behavior
-- Building replay-oriented instrumentation
-- Demonstrating persistent event tracing in a hobby kernel
-- Prototyping exploit-forensics workflows
-
-## Current Limits
-
-The system is functional but intentionally narrow:
-
-- No full user-space process model yet
-- No isolated per-process virtual address spaces yet
-- Replay is strict for built-in deterministic workload profiles, but not yet a full-system interrupt-injection replay engine
-- The filesystem is specialized for trace persistence
-- The allocator is a bump allocator, not a full buddy or bitmap allocator
-- The kernel is multi-process capable, but still single-core. SMP multiprocessing remains future work.
-
-## Practical Meaning
-
-In practical terms, `BB` is a small operating system that behaves like a controlled experimental machine. You can boot it, interact with it, create trace sessions, run workloads, inspect task activity, store sessions to disk, reboot, and verify that the recorded sessions still exist and still match their original execution signatures.
-
-It is also now self-explanatory in a limited but useful sense: from inside the shell you can ask the kernel to explain its scheduler, replay subsystem, filesystem, process model, and overall architecture while you watch those subsystems operate.
+Those limits are part of the project explanation. They make it clear what the current code can demonstrate and what remains a real next step.

@@ -1,104 +1,44 @@
-# 06. Implemented Vs Planned
+# 06. What Works and What Is Still Planned
 
-## What Is Implemented And Usable
+This chapter is a reality check for the rest of the tutorial. A command or subsystem can be useful without being a complete operating-system feature.
 
-The following is real and working today:
+## Working paths you can run
 
-- BIOS boot chain
-- stage 1 and stage 2 loaders
-- entry into 64-bit long mode
-- E820 memory map handoff
-- simple physical page allocator
-- VGA text console
-- serial console
-- IDT setup
-- PIC remap
-- PIT timer interrupts
-- PS/2 keyboard handling
-- kernel shell
-- lightweight kernel task scheduler
-- tracing and replay-oriented session persistence
-- ATA PIO disk access
-- specialized trace filesystem
-- virtual network filesystem under `/net`
-- VFS-backed `/trace`, `/bin`, `/net`, and `/proc`
-- syscall-style `open`, `read`, `write`, `close`
-- partial `fork`, `execve`, `waitpid`
-- shell-first `ping`, `ps`, and `netstat`
-- file-backed `/bin` images
-- disk-backed ELF loading for `/bin/ring3demo`
-- isolated user-mapped address-space window for executable contexts
-- stable synchronous ring3 execution via `run /bin/ring3demo`
-- runtime GDT/TSS groundwork
-- GUI dashboard chrome with live system counters
-- kernel-side address-space tracking, distinct CR3 roots for executable contexts, and ELF parsing for `/bin` programs
+- BIOS Stage 1 and Stage 2 boot into 64-bit long mode, with E820 memory handoff.
+- VGA and serial consoles, including the color boot-phase board.
+- IDT, PIC, PIT, keyboard, and mouse paths.
+- A simple physical page allocator and a small kernel-task scheduler.
+- VFS access to `/trace`, `/bin`, `/net`, and `/proc`.
+- ATA PIO and a specialized disk-backed trace filesystem.
+- Selected trace sessions, built-in workload replay, first-divergence reports, and serial export for the HTML viewer.
+- A `/net` loopback packet model with deterministic packet-drop experiments.
+- Performance, balanced, and saver batching policies with the live `power bench` command.
+- A disk-backed ELF and ring3 transition demo through `run /bin/ring3demo`.
+- Two QEMU guests that discover each other, calculate a distributed prime count, and copy small objects into peer RAM.
 
-## What Exists As Groundwork But Is Not Finished
+These paths are useful for teaching and demonstration. Their scope is narrow and is described in the main docs.
 
-These pieces exist conceptually or structurally, but are not a finished user-facing feature:
+## Groundwork that should not be oversold
 
-- SMP groundwork
-- runtime descriptor groundwork for future privilege separation
-- syscall-shaped interfaces that are not yet full POSIX semantics
-- scheduler-backed spawned task execution that still needs repair before it can carry real process launch
+- The syscall-shaped interface exists, but BB does not implement full POSIX semantics.
+- The scheduler manages kernel tasks; it is not a complete Unix process scheduler.
+- The ring3 demo has an isolated user-mapped window, not general address spaces for every process.
+- APIC/SMP discovery code exists, but only the bootstrap processor is online.
+- Replay works for selected profiles; it does not capture and inject every external input.
+- The QEMU mesh has one built-in job and volatile RAM objects; it is not shared memory or persistent distributed storage.
 
-Groundwork matters. It means the architecture is being prepared. It does not mean the feature is complete.
+## What a general-purpose OS would still need
 
-## What Is Not Finished Yet
+- general per-process page tables and process creation semantics
+- complete ELF loading, argument/environment setup, and user-space runtime
+- robust scheduler and task lifecycle behavior across workloads
+- filesystem permissions, a broader block filesystem, and a userland
+- fuller device input capture and replay injection
+- AP startup and multi-core scheduling
+- mesh retries, failure recovery, security, and persistent replicas
 
-These are the big missing items if the goal is “real POSIX-style operating system”:
+## Why the distinction matters
 
-- ring3 user process execution as a stable general-purpose spawned-task path
-- isolated per-process virtual memory beyond the dedicated current user window
-- `fork` with real process memory semantics
-- `execve` that replaces process images from executable files
-- a general-purpose Unix filesystem
-- file permissions and ownership
-- signals
-- a proper libc and user-space program environment
+Kernel work is often described as if a demo command proves a whole subsystem. It does not. `run /bin/ring3demo` proves that this ELF can enter ring 3 and return; it does not prove `execve` is complete. A two-guest prime job proves that this job format crosses the local QEMU link; it does not prove arbitrary process migration.
 
-## Why Those Parts Are Hard
-
-These features are not “one more command”.
-
-They require deep changes:
-
-- memory management design
-- page-table ownership
-- executable format parsing
-- ABI definition
-- process lifecycle rules
-- security and privilege separation
-
-That is why honest kernel development must separate:
-
-- what works now
-- what is scaffolded
-- what is still a major engineering project
-
-## Practical Next Build Steps
-
-If you continue building this kernel, a defensible order is:
-
-1. finish a real address-space abstraction
-2. create separate page tables per process
-3. define a stable syscall ABI boundary
-4. load one tiny ELF executable from disk
-5. load one tiny ELF executable into its own address space
-6. enter ring3 with a real user stack for that executable
-7. expand VFS and general filesystem support
-
-## How To Use This Tutorial
-
-The tutorial is successful if you can answer these questions in your own words:
-
-- What is the bootloader doing before C code runs?
-- Why do kernels use both C and assembly?
-- What is an interrupt?
-- What is the GDT?
-- What is the TSS?
-- Why is VFS important?
-- How does this OS model networking as files?
-- Which parts are already usable, and which are still future work?
-
-If you can answer those clearly, you are no longer just reading code. You are starting to think like an operating-systems engineer.
+For a first hands-on session, boot BB and try `help`, `meminfo`, `power bench 128`, then follow [Cluster Lab](../CLUSTER_LAB.md). For replay and traces, use [Replay Lab](../REPLAY_LAB.md).

@@ -11,8 +11,11 @@ enum trace_event_type {
     TRACE_EVENT_PAGE_FAULT = 5,
     TRACE_EVENT_WORKLOAD = 6,
     TRACE_EVENT_NET = 7,
-    TRACE_EVENT_POWER = 8
+    TRACE_EVENT_POWER = 8,
+    TRACE_EVENT_FAULT = 9
 };
+
+#define TRACE_FAULT_CONFIG_TAG 0x434647u
 
 struct trace_event {
     u64 event_id;
@@ -22,6 +25,7 @@ struct trace_event {
     u16 size;
     u64 data0;
     u64 data1;
+    u64 cause_event_id;
 };
 
 struct trace_stats {
@@ -45,7 +49,10 @@ struct trace_session_info {
 };
 
 void trace_init(void);
-void trace_record(u16 type, u32 pid, u64 data0, u64 data1);
+u64 trace_record(u16 type, u32 pid, u64 data0, u64 data1);
+u64 trace_cause_push(u64 cause_event_id);
+void trace_cause_pop(u64 previous_cause);
+u64 trace_cause_current(void);
 void trace_start(void);
 void trace_start_profile(u32 profile_id);
 void trace_stop(void);
@@ -60,5 +67,8 @@ int trace_replay_failed(void);
 u64 trace_replay_virtual_ticks(void);
 int trace_replay_expected_next_task(int *next_index);
 void trace_replay_end(void);
+int trace_export_session(u32 session_id);
+int trace_replay_fault_config(u32 *mode, u32 *every);
+void trace_replay_ignore_fault_config(void);
 
 #endif

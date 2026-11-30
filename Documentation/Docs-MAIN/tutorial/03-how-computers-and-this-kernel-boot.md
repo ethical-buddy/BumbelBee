@@ -20,7 +20,7 @@ This repository implements that chain directly.
 
 On a BIOS boot, the firmware reads the first 512-byte sector from the disk and places it at address `0x7c00`.
 
-That first sector is [stage1.asm](/home/suryansh/Projects/OS/codex/boot/stage1.asm:1).
+That first sector is [stage1.asm](../../../boot/stage1.asm#L1).
 
 Its job is tiny:
 
@@ -37,7 +37,7 @@ Because the first boot sector is only 512 bytes, and two of those bytes are the 
 
 Stage 2 exists because serious setup does not fit in 512 bytes.
 
-Stage 2 in [stage2.asm](/home/suryansh/Projects/OS/codex/boot/stage2.asm:1) performs the real heavy lifting:
+Stage 2 in [stage2.asm](../../../boot/stage2.asm#L1) performs the real heavy lifting:
 
 - enables A20
 - loads the kernel from disk using BIOS extended reads
@@ -73,7 +73,7 @@ BIOS provides this through the E820 interface.
 
 Stage 2 stores those entries in a buffer and passes them to the kernel.
 
-Later, [memory.c](/home/suryansh/Projects/OS/codex/kernel/memory.c:1) reads them and chooses a region for the page allocator.
+Later, [memory.c](../../../kernel/memory.c#L1) reads them and chooses a region for the page allocator.
 
 ## Protected Mode And Long Mode
 
@@ -115,9 +115,9 @@ It is not the same as a full isolated virtual memory design.
 
 Once long mode is enabled, stage 2 jumps to the kernel binary entry point.
 
-That lands in [entry64.asm](/home/suryansh/Projects/OS/codex/kernel/entry64.asm:1), which calls `kernel_main`.
+That lands in [entry64.asm](../../../kernel/entry64.asm#L1), which calls `kernel_main`.
 
-Then [kernel.c](/home/suryansh/Projects/OS/codex/kernel/kernel.c:25) initializes major subsystems.
+Then [kernel.c](../../../kernel/kernel.c#L25) initializes major subsystems.
 
 ## Kernel Initialization Order
 
@@ -159,7 +159,7 @@ Example:
 
 - VGA text memory at `0xb8000`
 
-See [console.c](/home/suryansh/Projects/OS/codex/kernel/console.c:6).
+See [console.c](../../../kernel/console.c#L6).
 
 ### Port-mapped I/O
 
@@ -171,7 +171,7 @@ Examples:
 - PIC control ports
 - keyboard controller port `0x60`
 
-See [io.h](/home/suryansh/Projects/OS/codex/include/io.h:5) and [serial.c](/home/suryansh/Projects/OS/codex/kernel/serial.c:4).
+See [io.h](../../../include/io.h#L5) and [serial.c](../../../kernel/serial.c#L4).
 
 ## VGA
 
@@ -210,9 +210,9 @@ The path here is:
 
 See:
 
-- [idt.c](/home/suryansh/Projects/OS/codex/kernel/idt.c:1)
-- [isr_stub.asm](/home/suryansh/Projects/OS/codex/kernel/isr_stub.asm:1)
-- [interrupts.c](/home/suryansh/Projects/OS/codex/kernel/interrupts.c:1)
+- [idt.c](../../../kernel/idt.c#L1)
+- [isr_stub.asm](../../../kernel/isr_stub.asm#L1)
+- [interrupts.c](../../../kernel/interrupts.c#L1)
 
 ## GDT And TSS
 
@@ -228,7 +228,7 @@ Historically, x86 used segmentation heavily. In 64-bit mode, segmentation is muc
 - privilege levels
 - system descriptors such as the TSS
 
-This repository now has runtime GDT/TSS groundwork in [gdt.c](/home/suryansh/Projects/OS/codex/kernel/gdt.c:1).
+This repository now has runtime GDT/TSS groundwork in [gdt.c](../../../kernel/gdt.c#L1).
 
 ### TSS
 
@@ -239,16 +239,16 @@ In modern long mode kernels, the TSS is often used mainly for:
 - the kernel stack pointer to use when switching from user mode to kernel mode
 - interrupt stack table entries if needed
 
-This repository does not yet have a finished user-mode process model, but the kernel now has the descriptor-table groundwork for that future work.
+The kernel has a working ring3 demonstration and GDT/TSS support, but not a finished user-process model. The demo uses a dedicated user-mapped window; every task does not yet get its own general address space.
 
 ## What To Practice Next
 
 Read these files together:
 
-- [stage1.asm](/home/suryansh/Projects/OS/codex/boot/stage1.asm:1)
-- [stage2.asm](/home/suryansh/Projects/OS/codex/boot/stage2.asm:1)
-- [entry64.asm](/home/suryansh/Projects/OS/codex/kernel/entry64.asm:1)
-- [kernel.c](/home/suryansh/Projects/OS/codex/kernel/kernel.c:25)
+- [stage1.asm](../../../boot/stage1.asm#L1)
+- [stage2.asm](../../../boot/stage2.asm#L1)
+- [entry64.asm](../../../kernel/entry64.asm#L1)
+- [kernel.c](../../../kernel/kernel.c#L25)
 
 Then boot the OS and think of startup as a story:
 

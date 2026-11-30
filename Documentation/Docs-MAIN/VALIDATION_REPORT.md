@@ -2,9 +2,9 @@
 
 ## Scope
 
-This report documents direct QEMU validation of the current `BB` implementation and compares the observed behavior with the intended system goals.
+This report keeps the observed outputs from earlier QEMU runs and adds later follow-up checks. Numbers below belong to the stated commands and QEMU setup; timing values should not be treated as guarantees for every host.
 
-Date of validation:
+Baseline validation date:
 
 - March 13, 2026
 
@@ -341,3 +341,37 @@ The system works as a real bootable 64-bit hobby kernel with:
 - replay-sequence validation
 
 The tests do support the claim that the current implementation matches the present prototype goals and is materially aligned with the larger research direction. The main thing not yet proven is full deterministic execution replay in the strictest sense. That remains the next major engineering step, not a verified property of the current build.
+
+## Follow-up validation: causal replay and fault experiments
+
+The following checks were run in QEMU after adding first-divergence reporting, causal trace export, and deterministic loopback faults:
+
+- Clean `make all` completed with the freestanding kernel warning policy (`-Wall -Wextra -Werror`).
+- `bash scripts/smoke_test.sh` passed.
+- The existing `attack`, `sysload`, and `lifecycle` profiles replayed with matched event counts of 51/51, 229/229, and 33/33 respectively in a clean disk image.
+- With `net fault drop-every 3`, `demo record netburst` reported 12 transmitted, 8 received, and 4 injected drops.
+- `demo replay 1` restored the recorded policy and passed all 84 recorded events.
+- After switching to `net fault drop-every 2`, `demo replay 1 live-faults` reported its first divergence at event 12, the second packet's drop decision, with 12 prior events matched.
+- A default replay after that live-fault comparison passed again at 84/84.
+- `trace export` produced BBTRACE records; the host viewer rendered a complete captured session and checked its declared event count.
+
+These results validate deterministic behavior for the built-in profiles and the simulated `/net` loopback fault model. They do not demonstrate general full-system replay, traffic through a virtual/physical NIC, or physical energy use. `power` metrics remain software wakeup and batching counters.
+
+## Follow-up validation: boot display, live power benchmark, and cluster path
+
+- Clean `make all`, `git diff --check`, Python syntax compilation, and `bash scripts/smoke_test.sh` completed successfully.
+- QEMU serial output showed every boot milestone from `BOOT 3/9` through `BOOT 9/9 READY`; the VGA console uses the same phase state with colored progress.
+- With `power bench 1024` and no injected faults, QEMU measured 1024 TX/RX and service activations/batches of 1024/1024 in performance, 256/256 in balanced, and 64/64 in saver. Average batch x100 was 100, 400, and 1600 respectively; queue drops were zero.
+- With `net fault drop-every 3`, the same 1024-write benchmark calculated 341 injected drops and 683 received frames in every mode. These counts are derived from the generated run. Guest TSC cycles and PIT duration vary with the QEMU host and should be treated as a measurement sample, not a fixed expected value.
+- QEMU with an internal `hubport` VirtIO-Net device initialized the legacy PCI driver and reported `rxq=256 txq=256`. The single-node fallback calculated 168 primes below 1000, and local RAM object put/get worked.
+- The two-process integration harness is `make test-cluster`. It could not complete in this environment: QEMU's socket network backend failed to create a UDP datagram socket with `Operation not permitted`.
+
+The local sandbox restriction above is separate from the user-host run. The project owner later confirmed that both guests booted, discovered one another, and the mesh commands worked after the heartbeat fix.
+
+## Follow-up validation: heartbeat age fix
+
+On 2026-11-30, the two-node logs showed peer ages such as `18446744073709551612`. That value is an unsigned subtraction underflow: `cluster_poll()` captured `now`, received a heartbeat with a slightly newer `last_seen` tick, then subtracted the newer value from its older snapshot. The peer was immediately marked stale and the repeated log messages made the shell hard to use.
+
+The fix refreshes the PIT tick after polling received frames and checks `now >= last_seen` before calculating age. The heartbeat diagnostic counters remain in `cluster status` to make future network issues easier to separate from timer/age issues.
+
+After the fix, `make all` passed and a copied-image QEMU boot reached the shell and ran `cluster status` in offline mode. The full smoke script could not acquire `build/os-image.bin` while the project owner's QEMU guests were using it. The project owner subsequently reported that both guests and the cluster commands were working. The local `make test-cluster` run remains blocked by this sandbox's UDP socket restriction, so it is not counted as an agent-run inter-guest test.

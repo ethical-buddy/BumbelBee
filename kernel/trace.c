@@ -23,6 +23,16 @@ static u32 current_events;
 static u64 record_start_ticks;
 static u32 buffer_peak;
 static u32 current_profile;
+static u32 replay_failure_kind;
+static u64 current_cause_id;
+static int replay_ignore_fault_config;
+
+enum {
+    REPLAY_FAILURE_NONE = 0,
+    REPLAY_FAILURE_DIVERGED = 1,
+    REPLAY_FAILURE_EXTRA_EVENT = 2,
+    REPLAY_FAILURE_MISSING_EVENTS = 3
+};
 
 static struct {
     int active;
@@ -44,6 +54,21 @@ static u64 hash_mix(u64 hash, u64 value) {
     return hash;
 }
 
+static const char *trace_event_name(u16 type) {
+    switch (type) {
+    case TRACE_EVENT_IRQ: return "irq";
+    case TRACE_EVENT_KEYBOARD: return "keyboard";
+    case TRACE_EVENT_SCHED: return "scheduler";
+    case TRACE_EVENT_SHELL: return "shell";
+    case TRACE_EVENT_PAGE_FAULT: return "page-fault";
+    case TRACE_EVENT_WORKLOAD: return "workload";
+    case TRACE_EVENT_NET: return "network";
+    case TRACE_EVENT_POWER: return "power";
+    case TRACE_EVENT_FAULT: return "fault";
+    default: return "unknown";
+    }
+}
+
 u64 trace_hash_events(const struct trace_event *events, u32 count) {
     u64 hash = TRACE_HASH_INIT;
     for (u32 i = 0; i < count; ++i) {
@@ -53,6 +78,7 @@ u64 trace_hash_events(const struct trace_event *events, u32 count) {
         hash = hash_mix(hash, events[i].type);
         hash = hash_mix(hash, events[i].data0);
         hash = hash_mix(hash, events[i].data1);
+        hash = hash_mix(hash, events[i].cause_event_id);
     }
     return hash;
 }
@@ -67,16 +93,19 @@ void trace_init(void) {
     stats.last_buffer_peak = 0;
     buffer_peak = 0;
     current_profile = WORKLOAD_PROFILE_NONE;
+    current_cause_id = 0;
     memset(&replay_state, 0, sizeof(replay_state));
+    replay_failure_kind = REPLAY_FAILURE_NONE;
+    replay_ignore_fault_config = 0;
 }
 
-void trace_record(u16 type, u32 pid, u64 data0, u64 data1) {
+u64 trace_record(u16 type, u32 pid, u64 data0, u64 data1) {
     struct trace_event event;
     if (pid == 0) {
         pid = sched_current_pid();
     }
     if (recording && current_profile != WORKLOAD_PROFILE_NONE && type == TRACE_EVENT_IRQ) {
-        return;
+        return 0;
     }
     event.event_id = next_event_id++;
     event.timestamp = pit_ticks();
@@ -85,35 +114,44 @@ void trace_record(u16 type, u32 pid, u64 data0, u64 data1) {
     event.size = sizeof(struct trace_event);
     event.data0 = data0;
     event.data1 = data1;
+    event.cause_event_id = current_cause_id;
 
     if (replay_state.active) {
+        if (replay_state.failed) {
+            return 0;
+        }
         if (replay_state.event_index >= replay_state.event_count) {
             replay_state.failed = 1;
+            replay_failure_kind = REPLAY_FAILURE_EXTRA_EVENT;
             replay_state.actual = event;
-            return;
+            return 0;
         }
         replay_state.expected = replay_buffer[replay_state.event_index];
         event.event_id = replay_state.expected.event_id;
         event.timestamp = replay_state.expected.timestamp;
         replay_state.virtual_ticks = replay_state.expected.timestamp;
         replay_state.actual = event;
-        if (event.pid != replay_state.expected.pid ||
-            event.type != replay_state.expected.type ||
-            event.data0 != replay_state.expected.data0 ||
-            event.data1 != replay_state.expected.data1) {
+        if ((event.pid != replay_state.expected.pid ||
+             event.type != replay_state.expected.type ||
+             event.data0 != replay_state.expected.data0 ||
+             event.data1 != replay_state.expected.data1 ||
+             event.cause_event_id != replay_state.expected.cause_event_id) &&
+            !(replay_ignore_fault_config && event.type == TRACE_EVENT_FAULT &&
+              event.data0 == TRACE_FAULT_CONFIG_TAG)) {
             replay_state.failed = 1;
-            return;
+            replay_failure_kind = REPLAY_FAILURE_DIVERGED;
+            return 0;
         }
         replay_state.event_index++;
-        return;
+        return replay_state.expected.event_id;
     }
 
     if (!recording) {
-        return;
+        return 0;
     }
     if (current_events >= TRACE_BUFFER_CAP) {
         stats.dropped++;
-        return;
+        return 0;
     }
     buffer[current_events] = event;
     current_events++;
@@ -123,6 +161,21 @@ void trace_record(u16 type, u32 pid, u64 data0, u64 data1) {
     stats.events++;
     stats.bytes += sizeof(struct trace_event);
     sched_set_current_event_count(stats.events);
+    return event.event_id;
+}
+
+u64 trace_cause_push(u64 cause_event_id) {
+    u64 previous = current_cause_id;
+    current_cause_id = cause_event_id;
+    return previous;
+}
+
+void trace_cause_pop(u64 previous_cause) {
+    current_cause_id = previous_cause;
+}
+
+u64 trace_cause_current(void) {
+    return current_cause_id;
 }
 
 void trace_start_profile(u32 profile_id) {
@@ -240,6 +293,8 @@ int trace_replay_begin(u32 session_id, struct trace_session_info *info) {
     }
     replay_state.active = 1;
     replay_state.failed = 0;
+    replay_failure_kind = REPLAY_FAILURE_NONE;
+    replay_ignore_fault_config = 0;
     replay_state.session_id = session_id;
     replay_state.event_count = bytes / sizeof(struct trace_event);
     replay_state.event_index = 0;
@@ -247,6 +302,7 @@ int trace_replay_begin(u32 session_id, struct trace_session_info *info) {
     memset(&replay_state.expected, 0, sizeof(replay_state.expected));
     memset(&replay_state.actual, 0, sizeof(replay_state.actual));
     next_event_id = 1;
+    current_cause_id = 0;
     if (info) {
         *info = replay_state.info;
     }
@@ -286,41 +342,123 @@ void trace_replay_end(void) {
     }
     if (!replay_state.failed && replay_state.event_index != replay_state.event_count) {
         replay_state.failed = 1;
+        replay_failure_kind = REPLAY_FAILURE_MISSING_EVENTS;
+        replay_state.expected = replay_buffer[replay_state.event_index];
+        memset(&replay_state.actual, 0, sizeof(replay_state.actual));
     }
     if (replay_state.failed) {
-        console_printf("replay diverged session=%u idx=%u exp[type=%u pid=%u d0=%lx d1=%lx] got[type=%u pid=%u d0=%lx d1=%lx]\n",
+        const char *reason = replay_failure_kind == REPLAY_FAILURE_EXTRA_EVENT ? "unexpected-event" :
+                             replay_failure_kind == REPLAY_FAILURE_MISSING_EVENTS ? "missing-events" : "event-mismatch";
+        console_printf("replay FAILED session=%u reason=%s first_divergence=%u matched=%u/%u\n",
                        replay_state.session_id,
+                       reason,
                        replay_state.event_index,
-                       replay_state.expected.type,
-                       replay_state.expected.pid,
-                       replay_state.expected.data0,
-                       replay_state.expected.data1,
-                       replay_state.actual.type,
+                       replay_state.event_index,
+                       replay_state.event_count);
+        serial_printf("replay FAILED session=%u reason=%s first_divergence=%u matched=%u/%u\n",
+                      replay_state.session_id,
+                      reason,
+                      replay_state.event_index,
+                      replay_state.event_index,
+                      replay_state.event_count);
+        if (replay_failure_kind != REPLAY_FAILURE_EXTRA_EVENT) {
+            console_printf("  expected eid=%lu tick=%lu pid=%u type=%s(%u) data=%lx,%lx\n",
+                           replay_state.expected.event_id,
+                           replay_state.expected.timestamp,
+                           replay_state.expected.pid,
+                           trace_event_name(replay_state.expected.type),
+                           replay_state.expected.type,
+                           replay_state.expected.data0,
+                           replay_state.expected.data1);
+            serial_printf("  expected eid=%lu tick=%lu pid=%u type=%s(%u) data=%lx,%lx\n",
+                          replay_state.expected.event_id,
+                          replay_state.expected.timestamp,
+                          replay_state.expected.pid,
+                          trace_event_name(replay_state.expected.type),
+                          replay_state.expected.type,
+                          replay_state.expected.data0,
+                          replay_state.expected.data1);
+        }
+        console_printf("  actual   tick=%lu pid=%u type=%s(%u) data=%lx,%lx\n",
+                       replay_state.actual.timestamp,
                        replay_state.actual.pid,
+                       trace_event_name(replay_state.actual.type),
+                       replay_state.actual.type,
                        replay_state.actual.data0,
                        replay_state.actual.data1);
-        serial_printf("replay diverged session=%u idx=%u exp[type=%u pid=%u d0=%lx d1=%lx] got[type=%u pid=%u d0=%lx d1=%lx]\n",
-                      replay_state.session_id,
-                      replay_state.event_index,
-                      replay_state.expected.type,
-                      replay_state.expected.pid,
-                      replay_state.expected.data0,
-                      replay_state.expected.data1,
-                      replay_state.actual.type,
+        serial_printf("  actual   tick=%lu pid=%u type=%s(%u) data=%lx,%lx\n",
+                      replay_state.actual.timestamp,
                       replay_state.actual.pid,
+                      trace_event_name(replay_state.actual.type),
+                      replay_state.actual.type,
                       replay_state.actual.data0,
                       replay_state.actual.data1);
     } else {
-        console_printf("replay executed session=%u matched_events=%u/%u profile=%u\n",
+        console_printf("replay PASSED session=%u matched_events=%u/%u profile=%u first_divergence=none\n",
                        replay_state.session_id,
                        replay_state.event_index,
                        replay_state.event_count,
                        replay_state.info.profile_id);
-        serial_printf("replay executed session=%u matched_events=%u/%u profile=%u\n",
+        serial_printf("replay PASSED session=%u matched_events=%u/%u profile=%u first_divergence=none\n",
                       replay_state.session_id,
                       replay_state.event_index,
                       replay_state.event_count,
                       replay_state.info.profile_id);
     }
     replay_state.active = 0;
+    current_cause_id = 0;
+}
+
+int trace_export_session(u32 session_id) {
+    u32 bytes = 0;
+    u32 count;
+    if (fs_read_trace_session(session_id, replay_buffer, &bytes) != 0) {
+        console_printf("trace export: session %u not found\n", session_id);
+        serial_printf("trace export: session %u not found\n", session_id);
+        return -1;
+    }
+    count = bytes / sizeof(struct trace_event);
+    console_printf("trace export session=%u events=%u format=jsonl prefix=BBTRACE\n", session_id, count);
+    serial_printf("trace export session=%u events=%u format=jsonl prefix=BBTRACE\n", session_id, count);
+    for (u32 i = 0; i < count; ++i) {
+        const struct trace_event *event = &replay_buffer[i];
+        console_printf("BBTRACE {\"session\":%u,\"event_id\":%lu,\"tick\":%lu,\"pid\":%u,\"type\":\"%s\",\"type_id\":%u,\"cause\":%lu,\"data0\":\"%lx\",\"data1\":\"%lx\"}\n",
+                       session_id, event->event_id, event->timestamp, event->pid,
+                       trace_event_name(event->type), event->type, event->cause_event_id,
+                       event->data0, event->data1);
+        serial_printf("BBTRACE {\"session\":%u,\"event_id\":%lu,\"tick\":%lu,\"pid\":%u,\"type\":\"%s\",\"type_id\":%u,\"cause\":%lu,\"data0\":\"%lx\",\"data1\":\"%lx\"}\n",
+                      session_id, event->event_id, event->timestamp, event->pid,
+                      trace_event_name(event->type), event->type, event->cause_event_id,
+                      event->data0, event->data1);
+    }
+    return 0;
+}
+
+int trace_replay_fault_config(u32 *mode, u32 *every) {
+    if (!replay_state.active) {
+        return -1;
+    }
+    for (u32 i = 0; i < replay_state.event_count; ++i) {
+        const struct trace_event *event = &replay_buffer[i];
+        if (event->type == TRACE_EVENT_FAULT && event->data0 == TRACE_FAULT_CONFIG_TAG) {
+            if (mode) {
+                *mode = (u32)(event->data1 >> 32);
+            }
+            if (every) {
+                *every = (u32)event->data1;
+            }
+            return 0;
+        }
+    }
+    if (mode) {
+        *mode = 0;
+    }
+    if (every) {
+        *every = 0;
+    }
+    return -1;
+}
+
+void trace_replay_ignore_fault_config(void) {
+    replay_ignore_fault_config = 1;
 }

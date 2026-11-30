@@ -1,34 +1,18 @@
-# BB Tutorial
+# BumbelBee Tutorial
 
-This directory is a guided course for this operating system.
+This is a guided read through the OS, starting with C and assembly and ending with the kernel's current feature boundaries. Keep the source open beside the lesson; the point is to connect each idea to code that is actually here.
 
-The goal is not only to describe what the code does. The goal is to teach:
+Read the chapters in order:
 
-- what C is
-- what assembly is
-- what the CPU does while booting
-- what memory, interrupts, descriptors, and filesystems are
-- how this kernel talks to hardware
-- how the code in this repository is organized
-- what is implemented now
-- what is still only groundwork
+1. [C basics](01-c-basics.md)
+2. [Assembly basics](02-assembly-basics.md)
+3. [How the boot path works](03-how-computers-and-this-kernel-boot.md)
+4. [Kernel subsystems](04-kernel-subsystems.md)
+5. [VFS, processes, networking, and POSIX](05-vfs-processes-networking-and-posix.md)
+6. [Implemented and still planned](06-implemented-vs-planned.md)
 
-Read these files in order:
+After a chapter, open the files it points to and boot the OS if you can. The shell helps connect the diagrams and explanations to live output.
 
-1. [01-c-basics.md](/home/suryansh/Projects/OS/codex/docs/tutorial/01-c-basics.md)
-2. [02-assembly-basics.md](/home/suryansh/Projects/OS/codex/docs/tutorial/02-assembly-basics.md)
-3. [03-how-computers-and-this-kernel-boot.md](/home/suryansh/Projects/OS/codex/docs/tutorial/03-how-computers-and-this-kernel-boot.md)
-4. [04-kernel-subsystems.md](/home/suryansh/Projects/OS/codex/docs/tutorial/04-kernel-subsystems.md)
-5. [05-vfs-processes-networking-and-posix.md](/home/suryansh/Projects/OS/codex/docs/tutorial/05-vfs-processes-networking-and-posix.md)
-6. [06-implemented-vs-planned.md](/home/suryansh/Projects/OS/codex/docs/tutorial/06-implemented-vs-planned.md)
+## A note on the current limits
 
-Suggested reading style:
-
-- Read one file at a time.
-- Keep the source code open beside the tutorial.
-- After each section, open the file that section mentions and read the real code.
-- Use the shell commands in the running OS to connect concepts to behavior.
-
-Important honesty note:
-
-This repository now has real boot code, interrupts, a scheduler, tracing, a tiny filesystem, a virtual network filesystem, a VFS layer, and syscall-style interfaces. It does not yet have a full POSIX userland, a real ELF loader, isolated per-process virtual memory, or finished ring3 process execution. Where something is groundwork rather than a finished feature, the tutorial says so explicitly.
+BB has real boot code, interrupts, a scheduler, trace storage, a VFS, an ELF loader for the ring3 demo, and a VirtIO-based two-guest experiment. It does not yet provide a full POSIX userland, general per-process address spaces, arbitrary workload replay, or a production distributed system. The final chapter separates the working demo paths from those larger pieces.

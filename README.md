@@ -1,98 +1,134 @@
-# BB (BumbelBee)
+# BumbelBee
 
-> **"Recording the past to understand the present."**
+**A small x86-64 research OS for making kernel behavior visible.**
 
-`BB` is a 64-bit research operating system prototype designed with a **tracing-first** philosophy. Unlike general-purpose kernels, `BB` treats every interrupt, scheduler decision, and network packet as a recordable event, aiming to achieve perfect **deterministic replay** for system forensics, debugging, and OS research.
+BumbelBee (BB) boots from a BIOS disk image into a 64-bit monolithic kernel and an interactive shell. The project is intentionally small enough to follow from the boot sector to the shell, but it has enough working subsystems to run experiments instead of only printing a boot banner.
 
----
+The main idea is simple: record selected kernel events, rerun a few controlled workloads, and make it possible to see where two runs stop matching. Alongside that, BB explores networking through files, wakeup reduction through batching, and a two-guest QEMU mesh that can share a small computation and volatile RAM objects.
 
-## The Motto: Explainable Execution
+## What you can show
 
-The core philosophy of `BB` is that a kernel should not be a "black box." It is built to be **observable, explainable, and reproducible**.
+### A visible boot path
 
-*   **Observable:** Live dashboards (`gui on`) and internal state exported via `/proc`.
-*   **Explainable:** A compact x86_64 codebase with built-in `man` pages and a "Networking as Files" model.
-*   **Reproducible:** An execution flight recorder that captures nondeterminism to replay exactly what happened.
+The VGA screen walks through the BIOS handoff, memory setup, CPU tables, interrupts, scheduler, trace storage, and shell. Serial output prints the same kernel milestones, which is handy for headless tests and logs.
 
----
+### Traces you can inspect and replay
 
-## Unique Research-Based Features
+The kernel records selected events such as interrupts, scheduler choices, shell actions, packet events, and workload activity. The built-in `attack`, `sysload`, `lifecycle`, and `netburst` profiles can be recorded and replayed. Replay compares the new event sequence with the saved one and reports the first mismatch. This is controlled workload replay; BB does not yet replay every input to an arbitrary program or reconstruct a whole machine bit for bit.
 
-### 1. Deterministic Execution Flight Recorder
-`BB` is designed to solve the "it worked on my machine" problem at the kernel level. By logging all nondeterministic inputs (Hardware IRQs, PS/2 input, Scheduler interleaving, and Page Faults), the system can reconstruct a past execution state with bit-for-bit fidelity.
+Trace sessions are stored on the disk image. `trace export <id>` prints structured events that the host-side viewer turns into a causal timeline.
 
-### 2. Networking as a Filesystem (`/net`)
-`BB` extends the "Everything is a File" mantra to the network stack. You don't need complex socket APIs to test networking; you use the VFS:
-- `write /net/tx "hello"` sends a packet.
-- `cat /net/rx/queue` inspects incoming traffic.
-- `cat /net/stats` monitors bandwidth and drop rates.
+### Networking as files
 
-### 3. Power-Aware Event Coalescing
-Researching the tradeoff between **latency and energy efficiency**. `BB` features a dynamic power subsystem that batches I/O and interrupts:
-- **Performance:** Immediate processing for lowest latency.
-- **Energy-Saver:** Aggressive batching (coalescing) of keyboard and network events to reduce CPU wakeups.
+The `/net` tree puts the small loopback network experiment behind familiar file operations:
 
----
-
-## Unique Commands & Output
-
-`BB` features a rich interactive shell with commands tailored for kernel research:
-
-| Command | Unique Output / Purpose |
-| :--- | :--- |
-| `gui on` | Enables a **live text-mode dashboard** showing uptime, memory, tasks, and network counters in the terminal chrome. |
-| `sim <n>` | Runs a network burst simulation to demonstrate **interrupt coalescing** and "wakeups saved" metrics. |
-| `demo record <p>` | Records a specific workload profile (e.g., `attack` or `sysload`) into the persistent trace store. |
-| `demo replay <id>` | Replays a recorded session, validating the execution hash against the original. |
-| `man <topic>` | Built-in kernel manual pages (e.g., `man ping` or `man commands`). |
-| `power saver` | Shifts the kernel into a high-batching mode; use `power status` to see the percentage of wakeups saved. |
-| `run /bin/ping` | Executes a stable ping path through the unified VFS and process layer. |
-
----
-
-## Use Cases
-
--   **OS Education:** A clean, 64-bit monolithic kernel small enough to read in a weekend.
--   **Security Research:** Inspecting exploit paths via deterministic execution traces.
--   **Systems Research:** Testing new kernel interfaces (like packet-as-file or power-batching).
--   **Deterministic Debugging:** Capturing race conditions that only happen "once in a million" and replaying them until fixed.
--   **Model for Cpu wakeups saving:** Custom algorith to pack Disk flushes in bunches to save power.
----
-
-## Getting Started
-
-### Prerequisites
-- `nasm` (assembler)
-- `gcc` (cross-compiler for x86_64-elf recommended, though local may work)
-- `qemu-system-x86_64`
-- `make`
-
-### Build and Run
-```sh
-# Build everything (bootloaders, kernel, disk image)
-make all
-
-# Run in terminal (Serial output redirected to stdio)
-make run
-
-# Run in a GUI window (VGA output)
-make run-window
+```text
+write /net/tx hello
+cat /net/rx/queue
+cat /net/stats
 ```
 
----
+The shell also has `net send`, `net inject`, and deterministic `net fault drop-every N` commands. This `/net` path is an in-kernel loopback model. The QEMU mesh below uses a separate VirtIO Ethernet path.
 
-## System Architecture
+### A live batching experiment
 
-1.  **Stage 1 & 2 Bootloaders:** BIOS-based entry, E820 memory mapping, and transition to 64-bit Long Mode.
-2.  **Monolithic Kernel:** 64-bit kernel with GDT, IDT, PIC/PIT, and Page Table management.
-3.  **VFS Layer:** Unified namespace for `/bin`, `/net`, `/proc`, and `/trace`.
-4.  **Scheduler:** Multi-process support with deterministic forced-choice capability for replay.
-5.  **Subsystems:** ACPI/APIC groundwork, PS/2 Mouse/Keyboard, ATA disk drivers, and a tracing flight recorder.
+`power bench [writes]` generates a new payload set each run and measures it under performance, balanced, and saver policies. It reports packet counts, injected and queue drops, service activations, batch sizes, guest timer ticks, TSC cycles, and a checksum. These counters show software work and batching; they do not measure watts or joules.
 
----
+### Two QEMU guests doing useful work together
 
-## Documentation Map
-- [Architecture Deep Dive](Documentation/Docs-MAIN/ARCHITECTURE.md)
-- [Deterministic Replay Roadmap](Documentation/Docs-MAIN/DETERMINISTIC_REPLAY_ROADMAP.md)
-- [Command Manual](Documentation/Docs-MAIN/COMMAND_MANUAL.md)
-- [USP & Use Cases](Documentation/Docs-MAIN/USP_USE_CASES.md)
+The optional `cluster-node1` and `cluster-node2` targets connect legacy VirtIO-Net devices over a host-local UDP pair. The guests discover each other, split a built-in prime-count job between their kernels, and copy small objects into each other's volatile RAM cache.
+
+This is a working two-node experiment, not a shared-memory machine. It does not migrate arbitrary processes or provide a disk-backed distributed filesystem. The exact setup is in [the cluster lab](Documentation/Docs-MAIN/CLUSTER_LAB.md).
+
+## Build and boot
+
+On a Linux host, install `make`, `gcc`, `ld`/binutils, `objcopy`, `nasm`, Python 3.9 or newer, and `qemu-system-x86_64`. A GTK-enabled QEMU build is needed for the graphical window targets.
+
+From the repository directory:
+
+```sh
+make all
+make run
+```
+
+`make run` starts a headless guest with serial output in the terminal. For a VGA window, use `make run-window`.
+
+## Run the two-node mesh
+
+Open two host terminals in this repository. Start one target in each terminal and leave both running:
+
+```sh
+# Terminal 1
+make cluster-node1
+```
+
+```sh
+# Terminal 2
+make cluster-node2
+```
+
+At the `BB>` prompt in both guests, run `cluster status`. Each should show the other node as `ONLINE`. Then, in node 1:
+
+```text
+cluster run primes 1000
+cluster put showcase distributed-ram
+```
+
+Watch node 2 report its prime range and the replicated object. In node 2, run `cluster objects` to inspect the copy in RAM. For a complete, copyable walkthrough, see [the command manual](Documentation/Docs-MAIN/COMMAND_MANUAL.md) and [the cluster lab](Documentation/Docs-MAIN/CLUSTER_LAB.md).
+
+## Run the checks
+
+```sh
+make all
+bash scripts/smoke_test.sh
+make test-cluster
+```
+
+The smoke test boots QEMU and checks the shell and stable command paths. `make test-cluster` launches two guests and checks discovery, distributed prime counting, and RAM replication. The cluster check needs local UDP sockets on `127.0.0.1` to be allowed by the host environment.
+
+## A few useful shell commands
+
+| Command | What to look for |
+| --- | --- |
+| `help` / `man commands` | Shell command list and built-in help |
+| `cluster status` | Peer identity, heartbeat counters, online state, and advertised resources |
+| `cluster run primes 1000` | Distributed result of 168 primes, with two contributors when both nodes are online |
+| `cluster put note hello` | Replication acknowledgement from the online peer |
+| `power bench 128` | Three fresh workload trials and their batching counters |
+| `net fault drop-every 3` | Repeatable loopback packet loss for the replay experiment |
+| `demo record netburst` | Record the twelve-packet fault experiment |
+| `demo replay <id>` | Replay using the policy saved with that trace session |
+| `trace export <id>` | Export events for the causal timeline viewer |
+| `run /bin/ring3demo` | Load a disk-backed ELF and enter ring 3 |
+| `meminfo`, `proc`, `smpinfo` | Inspect memory, tasks, and current SMP groundwork |
+
+Command syntax and step-by-step examples are in [Command Manual](Documentation/Docs-MAIN/COMMAND_MANUAL.md).
+
+## What is implemented and what is still a prototype
+
+BB currently has a BIOS boot chain, x86-64 entry, E820 memory handoff, interrupt and timer handling, a kernel scheduler, shell, VFS, a small ATA-backed trace filesystem, user-mode execution for the ring3 demo, and QEMU device support for the mesh.
+
+Some boundaries matter when describing the project:
+
+- Replay covers selected built-in workloads, not arbitrary whole-system execution.
+- `/net` is simulated loopback traffic; the mesh uses VirtIO Ethernet frames.
+- The mesh shares one built-in prime job and small volatile RAM objects. It does not share guest memory or disk blocks.
+- The power benchmark measures guest software counters, not physical energy.
+- SMP discovery groundwork is present, but only the bootstrap CPU is online.
+- The scheduler and filesystem are small research implementations, not general POSIX replacements.
+
+Those limits are documented so a demo can show what actually works and what would make a good next research milestone.
+
+## Project map
+
+- [Architecture and research objective](Documentation/Docs-MAIN/ARCHITECTURE.md)
+- [Detailed command manual](Documentation/Docs-MAIN/COMMAND_MANUAL.md)
+- [Screen-recording showcase notes](Documentation/Docs-MAIN/SHOWCASE_NOTES.md)
+- [User and research guide](Documentation/Docs-MAIN/USER_GUIDE.md)
+- [Local two-node QEMU lab](Documentation/Docs-MAIN/CLUSTER_LAB.md)
+- [Replay, packet faults, and trace viewer](Documentation/Docs-MAIN/REPLAY_LAB.md)
+- [Validation report](Documentation/Docs-MAIN/VALIDATION_REPORT.md)
+- [Source file map](Documentation/Docs-MAIN/FILE_MAP.md)
+- [USPs and use cases](Documentation/Docs-MAIN/USP_USE_CASES.md)
+- [Replay roadmap](Documentation/Docs-MAIN/DETERMINISTIC_REPLAY_ROADMAP.md)
+- [Next milestones](Documentation/Docs-MAIN/NEXT_MILESTONES.md)

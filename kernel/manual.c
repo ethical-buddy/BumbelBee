@@ -29,10 +29,19 @@ static const char *all_commands =
     "power perf\n"
     "power balanced\n"
     "power saver\n"
+    "power bench\n"
     "sim\n"
     "net send\n"
     "net inject\n"
     "net loopback\n"
+    "net fault status\n"
+    "net fault drop-every\n"
+    "net fault clear\n"
+    "cluster status\n"
+    "cluster run primes\n"
+    "cluster put\n"
+    "cluster get\n"
+    "cluster objects\n"
     "clear\n"
     "gui on\n"
     "gui off\n"
@@ -49,6 +58,7 @@ static const char *all_commands =
     "trace start\n"
     "trace stop\n"
     "trace list\n"
+    "trace export\n"
     "trace stats\n"
     "traceview\n"
     "replay session\n"
@@ -74,7 +84,7 @@ static const struct manual_page pages[] = {
       "  man <topic>\n\n"
      "TOPICS\n"
      "  commands, help, ls, cat, write, open, readfd, writefd, close, fork, execve, run, waitpid,\n"
-     "  ping, ps, netstat, mouse, power, sim, gui, trace, demo, proc, posix, perf\n"},
+     "  ping, ps, netstat, mouse, power, sim, cluster, gui, trace, demo, proc, posix, perf\n"},
     {"commands",
      "COMMANDS\n"
      "  help\n"
@@ -98,10 +108,19 @@ static const struct manual_page pages[] = {
      "  power perf\n"
      "  power balanced\n"
      "  power saver\n"
+     "  power bench\n"
      "  sim\n"
      "  net send\n"
      "  net inject\n"
      "  net loopback\n"
+    "  net fault status\n"
+    "  net fault drop-every\n"
+    "  net fault clear\n"
+     "  cluster status\n"
+     "  cluster run primes\n"
+     "  cluster put\n"
+     "  cluster get\n"
+     "  cluster objects\n"
      "  clear\n"
      "  gui on\n"
      "  gui off\n"
@@ -118,6 +137,7 @@ static const struct manual_page pages[] = {
      "  trace start\n"
      "  trace stop\n"
      "  trace list\n"
+     "  trace export\n"
      "  trace stats\n"
      "  traceview\n"
      "  replay session\n"
@@ -260,10 +280,27 @@ static const struct manual_page pages[] = {
      "  power status\n"
      "  power perf\n"
      "  power balanced\n"
-     "  power saver\n\n"
+     "  power saver\n"
+     "  power bench [writes]\n\n"
      "DESCRIPTION\n"
      "  Ports the RESEARCH-OS wakeup-reduction idea into BB. Keyboard delivery and /net transmit are\n"
-     "  coalesced in balanced and saver modes so the kernel processes fewer wakeups and larger batches.\n"},
+     "  coalesced in balanced and saver modes so the kernel processes fewer service activations and larger batches.\n\n"
+     "  power bench [writes] runs the same live-generated transmit load under all three modes and reports\n"
+     "  measured transmit, loopback, fault, activation, batch, PIT-tick, and guest-TSC counters.\n"},
+    {"cluster",
+     "NAME\n"
+     "  cluster - inspect peers and share bounded kernel experiments over VirtIO-Net\n\n"
+     "USAGE\n"
+     "  cluster status\n"
+     "  cluster id <1..255>\n"
+     "  cluster run primes <limit: 3..100000>\n"
+     "  cluster put <key> <value>\n"
+     "  cluster get <key>\n"
+     "  cluster objects\n\n"
+     "DESCRIPTION\n"
+     "  Uses a small versioned Ethernet protocol on QEMU VirtIO-Net. Nodes exchange heartbeats and free-RAM\n"
+     "  information, divide a prime-count range across live peers, and replicate small objects into peer RAM.\n"
+     "  The object cache is volatile and is not a shared address space or distributed disk filesystem.\n"},
     {"sim",
      "NAME\n"
      "  sim - simulate bursty /net transmit traffic and show flush metrics\n\n"
@@ -290,20 +327,26 @@ static const struct manual_page pages[] = {
      "  trace start\n"
      "  trace stop\n"
      "  trace list\n"
+     "  trace export <id>\n"
      "  trace stats\n"
      "  traceview <id>\n\n"
      "DESCRIPTION\n"
      "  Starts or stops recording trace events, lists saved sessions, prints trace counters, or shows a\n"
-     "  short decoded preview of one recorded session.\n"},
+     "  short decoded preview of one recorded session. 'trace export <id>' emits BBTRACE JSONL for the\n"
+     "  host-side causal timeline viewer. Events include parent cause IDs where available.\n"},
     {"demo",
      "NAME\n"
      "  demo - record or replay built-in workloads\n\n"
      "USAGE\n"
      "  demo record attack\n"
      "  demo record sysload\n"
+     "  demo record netburst\n"
      "  demo replay <session-id>\n\n"
+     "  demo replay <session-id> live-faults\n\n"
      "DESCRIPTION\n"
-     "  Runs built-in workload profiles to generate repeatable kernel activity and persistent trace sessions.\n"},
+     "  Runs repeatable in-kernel workloads and persists their trace. 'netburst' sends twelve loopback frames;\n"
+     "  use 'net fault drop-every N' to inject deterministic drops. Normal replay restores the recorded setting;\n"
+     "  the optional live-faults mode keeps the current setting and reports the first differing event.\n"},
     {"proc",
      "NAME\n"
      "  proc, /proc/tasks, /proc/meminfo, /proc/aspace - live kernel process views\n\n"
@@ -340,10 +383,12 @@ int manual_print(const char *topic, void (*emit)(const char *text)) {
     } else if (strcmp(topic, "mouse status") == 0) {
         topic = "mouse";
     } else if (strcmp(topic, "power status") == 0 || strcmp(topic, "power perf") == 0 ||
-               strcmp(topic, "power balanced") == 0 || strcmp(topic, "power saver") == 0) {
+               strcmp(topic, "power balanced") == 0 || strcmp(topic, "power saver") == 0 ||
+               strcmp(topic, "power bench") == 0) {
         topic = "power";
     } else if (strcmp(topic, "trace start") == 0 || strcmp(topic, "trace stop") == 0 ||
-               strcmp(topic, "trace list") == 0 || strcmp(topic, "trace stats") == 0) {
+               strcmp(topic, "trace list") == 0 || strcmp(topic, "trace export") == 0 ||
+               strcmp(topic, "trace stats") == 0) {
         topic = "trace";
     } else if (strcmp(topic, "demo record") == 0 || strcmp(topic, "demo replay") == 0) {
         topic = "demo";

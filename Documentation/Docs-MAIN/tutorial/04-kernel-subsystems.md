@@ -26,7 +26,7 @@ This file explains each one in plain language.
 
 The console subsystem writes characters to VGA text memory.
 
-See [console.c](/home/suryansh/Projects/OS/codex/kernel/console.c:1).
+See [console.c](../../../kernel/console.c#L1).
 
 Important ideas:
 
@@ -44,7 +44,7 @@ Without output, kernel debugging is extremely hard.
 
 The serial subsystem writes to COM1.
 
-See [serial.c](/home/suryansh/Projects/OS/codex/kernel/serial.c:1).
+See [serial.c](../../../kernel/serial.c#L1).
 
 Why serial matters:
 
@@ -54,7 +54,7 @@ Why serial matters:
 
 ## Memory Allocator
 
-The memory allocator in [memory.c](/home/suryansh/Projects/OS/codex/kernel/memory.c:1) is a bump allocator.
+The memory allocator in [memory.c](../../../kernel/memory.c#L1) is a bump allocator.
 
 That means:
 
@@ -73,9 +73,9 @@ It is not yet:
 
 ## IDT And Interrupt Dispatch
 
-The IDT is built in [idt.c](/home/suryansh/Projects/OS/codex/kernel/idt.c:1).
+The IDT is built in [idt.c](../../../kernel/idt.c#L1).
 
-The dispatcher is in [interrupts.c](/home/suryansh/Projects/OS/codex/kernel/interrupts.c:1).
+The dispatcher is in [interrupts.c](../../../kernel/interrupts.c#L1).
 
 Current important vectors:
 
@@ -96,7 +96,7 @@ PIT means Programmable Interval Timer.
 
 The PIT generates regular timer interrupts.
 
-See [pit.c](/home/suryansh/Projects/OS/codex/kernel/pit.c:1).
+See [pit.c](../../../kernel/pit.c#L1).
 
 Why the timer matters:
 
@@ -108,13 +108,13 @@ Why the timer matters:
 
 The keyboard driver handles PS/2 scancodes and turns them into characters.
 
-See [keyboard.c](/home/suryansh/Projects/OS/codex/kernel/keyboard.c:1).
+See [keyboard.c](../../../kernel/keyboard.c#L1).
 
 The shell uses this to read local keyboard input. Serial input also works.
 
 ## Scheduler
 
-The scheduler in [sched.c](/home/suryansh/Projects/OS/codex/kernel/sched.c:1) manages lightweight kernel tasks.
+The scheduler in [sched.c](../../../kernel/sched.c#L1) manages lightweight kernel tasks.
 
 Each task has:
 
@@ -141,8 +141,8 @@ Tracing is one of the special ideas in this OS.
 
 See:
 
-- [trace.h](/home/suryansh/Projects/OS/codex/include/trace.h:1)
-- [trace.c](/home/suryansh/Projects/OS/codex/kernel/trace.c:1)
+- [trace.h](../../../include/trace.h#L1)
+- [trace.c](../../../kernel/trace.c#L1)
 
 The tracer records events such as:
 
@@ -160,7 +160,7 @@ The system is not only trying to be an OS. It is also trying to be an execution 
 
 ## ATA Disk I/O
 
-ATA PIO access lives in [ata.c](/home/suryansh/Projects/OS/codex/kernel/ata.c:1).
+ATA PIO access lives in [ata.c](../../../kernel/ata.c#L1).
 
 PIO means Programmed I/O:
 
@@ -171,7 +171,7 @@ This is slower than more advanced storage paths, but simple enough for a compact
 
 ## Trace Filesystem
 
-The filesystem in [fs.c](/home/suryansh/Projects/OS/codex/kernel/fs.c:1) is specialized.
+The filesystem in [fs.c](../../../kernel/fs.c#L1) is specialized.
 
 It is not a full Unix filesystem.
 
@@ -185,7 +185,7 @@ This makes trace persistence simple and robust for the current goals.
 
 ## NetFS
 
-The virtual network filesystem in [netfs.c](/home/suryansh/Projects/OS/codex/kernel/netfs.c:1) extends the idea that system resources should look like files.
+The virtual network filesystem in [netfs.c](../../../kernel/netfs.c#L1) extends the idea that system resources should look like files.
 
 Paths include:
 
@@ -200,11 +200,17 @@ Important design idea:
 - sending a packet is modeled as writing to a file
 - inspecting packet state is modeled as reading a file
 
-This is not a real hardware NIC driver yet. It is a virtual packet model inside the kernel.
+This is an in-kernel loopback model, not the QEMU NIC path.
+
+## Power Policy And The Two-Guest Mesh
+
+`power.c` batches keyboard and `/net` transmit work. `power bench [writes]` creates payloads at runtime and compares the three modes using guest counters. These numbers show software work; they do not measure physical energy.
+
+The separate `virtio_net.c` and `cluster.c` path talks to a legacy QEMU VirtIO-Net device. Two guests can discover each other, split the built-in prime-counting job, and replicate a small object into peer RAM. The mesh uses real virtual Ethernet frames, while `/net` remains a local loopback experiment. See [Cluster Lab](../CLUSTER_LAB.md) for the exact two-terminal setup.
 
 ## VFS
 
-The VFS layer in [vfs.c](/home/suryansh/Projects/OS/codex/kernel/vfs.c:1) is a unifying layer above specific namespaces.
+The VFS layer in [vfs.c](../../../kernel/vfs.c#L1) is a unifying layer above specific namespaces.
 
 Right now it can open and read:
 
@@ -227,7 +233,7 @@ That is a key step toward Unix-like design.
 
 ## Shell
 
-The shell in [shell.c](/home/suryansh/Projects/OS/codex/kernel/shell.c:1) is the main user interface.
+The shell in [shell.c](../../../kernel/shell.c#L1) is the main user interface.
 
 It does several jobs:
 
@@ -241,7 +247,7 @@ The shell is important because this kernel is very interactive and self-describi
 
 ## Runtime Descriptor Groundwork
 
-The runtime GDT/TSS code is in [gdt.c](/home/suryansh/Projects/OS/codex/kernel/gdt.c:1).
+The runtime GDT/TSS code is in [gdt.c](../../../kernel/gdt.c#L1).
 
 What this means today:
 
@@ -250,9 +256,9 @@ What this means today:
 
 What this does not mean yet:
 
-- a finished ring3 process model does not exist
-- ELF loading is not finished
-- per-process page tables are not finished
+- a general ring3 process model does not exist
+- the ELF loader only supports the small demonstration path
+- the user-mapped address-space window is not a complete per-process VM system
 
 ## What To Practice Next
 

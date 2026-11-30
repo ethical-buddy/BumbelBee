@@ -26,11 +26,11 @@ Some operations cannot be expressed cleanly or safely in plain C:
 
 That is why this repository uses assembly in a few critical places:
 
-- [stage1.asm](/home/suryansh/Projects/OS/codex/boot/stage1.asm:1)
-- [stage2.asm](/home/suryansh/Projects/OS/codex/boot/stage2.asm:1)
-- [entry64.asm](/home/suryansh/Projects/OS/codex/kernel/entry64.asm:1)
-- [isr_stub.asm](/home/suryansh/Projects/OS/codex/kernel/isr_stub.asm:1)
-- [switch.asm](/home/suryansh/Projects/OS/codex/kernel/switch.asm:1)
+- [stage1.asm](../../../boot/stage1.asm#L1)
+- [stage2.asm](../../../boot/stage2.asm#L1)
+- [entry64.asm](../../../kernel/entry64.asm#L1)
+- [isr_stub.asm](../../../kernel/isr_stub.asm#L1)
+- [switch.asm](../../../kernel/switch.asm#L1)
 
 ## Registers
 
@@ -72,7 +72,7 @@ Assembly often uses:
 
 ## A Tiny Example
 
-From [entry64.asm](/home/suryansh/Projects/OS/codex/kernel/entry64.asm:1):
+From [entry64.asm](../../../kernel/entry64.asm#L1):
 
 ```asm
 _start:
@@ -103,7 +103,7 @@ Then it:
 - enables long mode
 - jumps into 64-bit code
 
-That sequence is in [stage2.asm](/home/suryansh/Projects/OS/codex/boot/stage2.asm:1).
+That sequence is in [stage2.asm](../../../boot/stage2.asm#L1).
 
 This is one of the most important files in the repository.
 
@@ -152,7 +152,7 @@ Interrupts arrive asynchronously.
 
 The CPU jumps into a handler, but the kernel must preserve the current state first.
 
-That is why [isr_stub.asm](/home/suryansh/Projects/OS/codex/kernel/isr_stub.asm:1) does:
+That is why [isr_stub.asm](../../../kernel/isr_stub.asm#L1) does:
 
 - push registers
 - build a consistent frame
@@ -208,7 +208,7 @@ This repository currently runs the kernel in ring 0. There is descriptor-table g
 
 Sometimes the code uses small assembly snippets directly inside C.
 
-Example from [io.h](/home/suryansh/Projects/OS/codex/include/io.h:5):
+Example from [io.h](../../../include/io.h#L5):
 
 ```c
 __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
@@ -224,9 +224,9 @@ Because C has no normal language feature for “write this value to hardware por
 
 Open and study:
 
-- [entry64.asm](/home/suryansh/Projects/OS/codex/kernel/entry64.asm:1)
-- [isr_stub.asm](/home/suryansh/Projects/OS/codex/kernel/isr_stub.asm:1)
-- [stage2.asm](/home/suryansh/Projects/OS/codex/boot/stage2.asm:1)
+- [entry64.asm](../../../kernel/entry64.asm#L1)
+- [isr_stub.asm](../../../kernel/isr_stub.asm#L1)
+- [stage2.asm](../../../boot/stage2.asm#L1)
 
 When reading assembly:
 

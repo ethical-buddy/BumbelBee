@@ -65,8 +65,14 @@ load_kernel:
     mov si, kernel_dap
     mov ah, 0x42
     mov dl, [BOOTINFO_ADDR + 0]
+    ; BIOS disk services may clobber general-purpose registers. Preserve the
+    ; remaining-sector count and this chunk size for the address/loop update.
+    push bx
+    push cx
     int 0x13
     jc disk_fail
+    pop cx
+    pop bx
     sub bx, cx
     mov ax, cx
     shl ax, 5
@@ -163,7 +169,9 @@ long_mode_entry:
     mov ss, ax
     mov fs, ax
     mov gs, ax
-    mov rsp, 0x9f000
+    ; Keep the bootstrap stack above the linked kernel BSS. The old 0x9f000
+    ; address overlapped the scheduler task table, corrupting PID/state data.
+    mov rsp, 0x1f0000
     mov rdi, BOOTINFO_ADDR
     mov rax, KERNEL_LOAD_ADDR
     jmp rax

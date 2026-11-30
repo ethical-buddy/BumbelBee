@@ -41,7 +41,7 @@ In kernels, types matter a lot because the CPU and hardware often expect exact w
 
 ## Types In This Kernel
 
-This project defines its own basic integer types in [types.h](/home/suryansh/Projects/OS/codex/include/types.h:1).
+This project defines its own basic integer types in [types.h](../../../include/types.h#L1).
 
 Examples:
 
@@ -76,7 +76,7 @@ This function:
 - takes no arguments
 - returns a `u64`
 
-You can see many small helper functions like this in [memory.c](/home/suryansh/Projects/OS/codex/kernel/memory.c:1).
+You can see many small helper functions like this in [memory.c](../../../kernel/memory.c#L1).
 
 ## Pointers
 
@@ -95,7 +95,7 @@ This means:
 - `p` points at memory address `0xb8000`
 - the code will treat that memory as bytes
 
-In this OS, VGA text memory is mapped at `0xb8000`, so writing there changes what appears on screen. See [console.c](/home/suryansh/Projects/OS/codex/kernel/console.c:1).
+In this OS, VGA text memory is mapped at `0xb8000`, so writing there changes what appears on screen. See [console.c](../../../kernel/console.c#L1).
 
 ## Arrays
 
@@ -107,7 +107,7 @@ Example:
 static struct idt_entry idt[256];
 ```
 
-This creates space for 256 IDT entries. See [idt.c](/home/suryansh/Projects/OS/codex/kernel/idt.c:17).
+This creates space for 256 IDT entries. See [idt.c](../../../kernel/idt.c#L17).
 
 Why 256?
 
@@ -131,7 +131,7 @@ struct trace_event {
 };
 ```
 
-See [trace.h](/home/suryansh/Projects/OS/codex/include/trace.h:16).
+See [trace.h](../../../include/trace.h#L16).
 
 This is useful because one trace event has several pieces of information that belong together.
 
@@ -147,7 +147,7 @@ Example:
 static u64 irq_counts[256];
 ```
 
-This means other C files cannot directly use that variable by name. It is private to [idt.c](/home/suryansh/Projects/OS/codex/kernel/idt.c:21).
+This means other C files cannot directly use that variable by name. It is private to [idt.c](../../../kernel/idt.c#L21).
 
 This is useful for keeping subsystem internals contained.
 
@@ -191,7 +191,7 @@ if (alloc_next + 4096 > alloc_limit) {
 }
 ```
 
-See [memory.c](/home/suryansh/Projects/OS/codex/kernel/memory.c:31).
+See [memory.c](../../../kernel/memory.c#L31).
 
 ### `while`
 
@@ -203,7 +203,7 @@ while (*s) {
 }
 ```
 
-See [serial.c](/home/suryansh/Projects/OS/codex/kernel/serial.c:24).
+See [serial.c](../../../kernel/serial.c#L24).
 
 ### `switch`
 
@@ -220,7 +220,7 @@ case 33:
 }
 ```
 
-See [interrupts.c](/home/suryansh/Projects/OS/codex/kernel/interrupts.c:20).
+See [interrupts.c](../../../kernel/interrupts.c#L20).
 
 This is a natural fit for interrupt dispatch because different vectors mean different events.
 
@@ -228,8 +228,8 @@ This is a natural fit for interrupt dispatch because different vectors mean diff
 
 You will see files like:
 
-- [string.c](/home/suryansh/Projects/OS/codex/kernel/string.c:1)
-- [fmt.c](/home/suryansh/Projects/OS/codex/kernel/fmt.c:1)
+- [string.c](../../../kernel/string.c#L1)
+- [fmt.c](../../../kernel/fmt.c#L1)
 
 That is because a freestanding kernel usually does not rely on the normal C standard library.
 
@@ -253,9 +253,9 @@ When you open a file:
 
 Open these files and read them slowly:
 
-- [string.c](/home/suryansh/Projects/OS/codex/kernel/string.c:1)
-- [serial.c](/home/suryansh/Projects/OS/codex/kernel/serial.c:1)
-- [memory.c](/home/suryansh/Projects/OS/codex/kernel/memory.c:1)
+- [string.c](../../../kernel/string.c#L1)
+- [serial.c](../../../kernel/serial.c#L1)
+- [memory.c](../../../kernel/memory.c#L1)
 
 They are good first files because:
 

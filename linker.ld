@@ -17,8 +17,14 @@ SECTIONS
         *(.data*)
     }
 
-    .bss : ALIGN(4096) {
+    /* Keep large zero-initialized kernel objects out of the legacy PC memory
+       hole (0xA0000-0xFFFFF). */
+    . = 0x100000;
+    .bss (NOLOAD) : ALIGN(4096) {
+        __bss_start = .;
         *(COMMON)
         *(.bss*)
+        *(.lbss*)
+        __bss_end = .;
     }
 }

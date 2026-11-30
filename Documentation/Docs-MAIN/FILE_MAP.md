@@ -110,6 +110,14 @@ This document explains what the main source files do and why they exist.
   File-modeled networking under `/net`.
 - `include/netfs.h`
   NetFS interface.
+- `kernel/virtio_net.c`
+  Legacy QEMU VirtIO-Net PCI and queue setup used by the optional mesh.
+- `include/virtio_net.h`
+  Small frame send/receive interface for that driver.
+- `kernel/cluster.c`
+  Peer heartbeats, the prime-count job protocol, and the volatile RAM object cache.
+- `include/cluster.h`
+  Cluster initialization, polling, and shell command interface.
 
 ## Executables and Syscalls
 
@@ -187,11 +195,15 @@ This document explains what the main source files do and why they exist.
 ## Build and Test
 
 - `Makefile`
-  Build rules for the kernel image and QEMU run targets.
+  Build rules, headless and windowed QEMU targets, and the two guest mesh targets.
 - `scripts/mkimage.py`
   Builds the raw disk image from boot sectors and kernel binary.
 - `scripts/smoke_test.sh`
   Automated QEMU smoke test used to verify the current stable feature set.
+- `scripts/test_cluster_qemu.py`
+  Starts two headless guests and checks peer discovery, remote computation, and RAM replication.
+- `tools/trace_viewer.py`
+  Turns captured BBTRACE serial records into a standalone HTML timeline.
 
 ## Why This Map Matters
 

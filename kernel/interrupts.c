@@ -22,12 +22,13 @@ void interrupts_init(void) {
 }
 
 void isr_dispatch(struct interrupt_frame *frame) {
+    u64 previous_cause;
     if (trace_replay_active() && frame->vector >= 32 && frame->vector <= 47) {
         pic_eoi((u8)(frame->vector - 32));
         return;
     }
     idt_record_irq((u8)frame->vector);
-    trace_record(TRACE_EVENT_IRQ, 0, frame->vector, frame->error_code);
+    previous_cause = trace_cause_push(trace_record(TRACE_EVENT_IRQ, 0, frame->vector, frame->error_code));
 
     switch (frame->vector) {
     case 14:
@@ -59,6 +60,7 @@ void isr_dispatch(struct interrupt_frame *frame) {
         }
         break;
     }
+    trace_cause_pop(previous_cause);
 }
 
 void interrupts_enable(void) {

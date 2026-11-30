@@ -528,20 +528,22 @@ void fs_traceview(u32 session_id) {
         }
     }
     for (u32 i = 0; i < count && i < 16; ++i) {
-        console_printf("  [%u] eid=%lu pid=%u type=%u ts=%lu d0=%lx d1=%lx\n",
+        console_printf("  [%u] eid=%lu pid=%u type=%u ts=%lu cause=%lu d0=%lx d1=%lx\n",
                        i,
                        buf[i].event_id,
                        buf[i].pid,
                        buf[i].type,
                        buf[i].timestamp,
+                       buf[i].cause_event_id,
                        buf[i].data0,
                        buf[i].data1);
-        serial_printf("  [%u] eid=%lu pid=%u type=%u ts=%lu d0=%lx d1=%lx\n",
+        serial_printf("  [%u] eid=%lu pid=%u type=%u ts=%lu cause=%lu d0=%lx d1=%lx\n",
                       i,
                       buf[i].event_id,
                       buf[i].pid,
                       buf[i].type,
                       buf[i].timestamp,
+                      buf[i].cause_event_id,
                       buf[i].data0,
                       buf[i].data1);
     }

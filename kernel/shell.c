@@ -1,4 +1,5 @@
 #include "console.h"
+#include "cluster.h"
 #include "builtin_exec.h"
 #include "fs.h"
 #include "idt.h"
@@ -53,7 +54,19 @@ static u32 parse_profile(const char *s) {
     if (strcmp(s, "lifecycle") == 0) {
         return WORKLOAD_PROFILE_LIFECYCLE;
     }
+    if (strcmp(s, "netburst") == 0) {
+        return WORKLOAD_PROFILE_NETBURST;
+    }
     return WORKLOAD_PROFILE_NONE;
+}
+
+static u64 shell_command_hash(const char *line) {
+    u64 hash = 1469598103934665603ull;
+    while (*line) {
+        hash ^= (u8)*line++;
+        hash *= 1099511628211ull;
+    }
+    return hash;
 }
 
 static const char *skip_spaces(const char *s) {
@@ -192,6 +205,121 @@ static void shell_sim_run(const char *args) {
     shell_power_status();
 }
 
+static u64 shell_read_tsc(void) {
+    u32 low;
+    u32 high;
+    __asm__ volatile("lfence; rdtsc" : "=a"(low), "=d"(high) : : "memory");
+    return ((u64)high << 32) | low;
+}
+
+static void shell_power_bench(const char *args) {
+    static const u32 modes[] = {
+        POWER_MODE_PERFORMANCE,
+        POWER_MODE_BALANCED,
+        POWER_MODE_ENERGY_SAVER
+    };
+    static const char *const names[] = {"performance", "balanced", "saver"};
+    static const char hex[] = "0123456789abcdef";
+    u32 writes = 256;
+    u32 old_mode = power_get_mode();
+    u32 old_rx_queued;
+    struct netfs_stats initial_net;
+    struct power_stats initial_power;
+    if (args && *skip_spaces(args)) {
+        writes = parse_u32(skip_spaces(args));
+        if (writes == 0 || writes > 1024) {
+            shell_write("usage: power bench [writes: 1..1024]\n");
+            return;
+        }
+    }
+    netfs_flush_tx();
+    netfs_get_stats(&initial_net);
+    power_get_stats(&initial_power);
+    old_rx_queued = netfs_discard_rx_queue();
+    console_printf("POWER BENCH writes=%u payload=15B timer=%uHz policy=live prior_rx_drained=%u\n",
+                   writes, pit_frequency_hz(), old_rx_queued);
+    console_write("mode         tx  rx drained fault qdrop activations batches avgBatchx100 ticks cycles/write checksum\n");
+    serial_printf("POWER BENCH writes=%u payload=15B timer=%uHz policy=live prior_rx_drained=%u\n",
+                  writes, pit_frequency_hz(), old_rx_queued);
+    serial_write("mode         tx  rx drained fault qdrop activations batches avgBatchx100 ticks cycles/write checksum\n");
+    for (u32 m = 0; m < sizeof(modes) / sizeof(modes[0]); ++m) {
+        struct netfs_stats net_before;
+        struct netfs_stats net_after;
+        struct power_stats power_before;
+        struct power_stats power_after;
+        u32 accepted = 0;
+        u32 checksum = 0xB16B00B5u ^ (u32)shell_read_tsc();
+        u64 start_tick;
+        u64 end_tick;
+        u64 start_cycles;
+        u64 end_cycles;
+        u64 tx_delta;
+        u64 rx_delta;
+        u64 fault_delta;
+        u64 queue_drop_delta;
+        u64 activation_delta;
+        u64 flush_delta;
+        u64 flushed_delta;
+        u64 elapsed_cycles;
+        u64 cycles_per_write;
+        u64 avg_batch_x100;
+        u32 rx_drained = 0;
+
+        netfs_flush_tx();
+        power_set_mode(modes[m]);
+        netfs_fault_set(initial_net.fault_mode, initial_net.fault_every);
+        netfs_get_stats(&net_before);
+        power_get_stats(&power_before);
+        start_tick = pit_ticks();
+        start_cycles = shell_read_tsc();
+        for (u32 i = 0; i < writes; ++i) {
+            char payload[16] = {'b', 'e', 'n', 'c', 'h', '-', '0', '0', '0', '0', '0', '0', '0', '0', '0', '\0'};
+            /* Har pass mein fresh bytes; same fixed payload baar-baar nahi. */
+            u32 value = checksum ^ (i * 0x9e3779b9u) ^ (u32)shell_read_tsc();
+            for (u32 k = 0; k < 8; ++k) {
+                value = value * 1664525u + 1013904223u;
+                payload[6 + k] = hex[(value >> 28) & 0x0fu];
+                checksum = (checksum << 5) ^ (checksum >> 2) ^ value;
+            }
+            if (netfs_write_path("/net/tx", payload) == 0) {
+                accepted++;
+            }
+            rx_drained += netfs_discard_rx_queue();
+        }
+        netfs_flush_tx();
+        rx_drained += netfs_discard_rx_queue();
+        end_cycles = shell_read_tsc();
+        end_tick = pit_ticks();
+        netfs_get_stats(&net_after);
+        power_get_stats(&power_after);
+        tx_delta = net_after.tx_packets - net_before.tx_packets;
+        rx_delta = net_after.rx_packets - net_before.rx_packets;
+        fault_delta = net_after.fault_dropped_packets - net_before.fault_dropped_packets;
+        queue_drop_delta = net_after.dropped_packets - net_before.dropped_packets;
+        activation_delta = power_after.wakeups - power_before.wakeups;
+        flush_delta = power_after.net_flushes - power_before.net_flushes;
+        flushed_delta = power_after.net_tx_flushed - power_before.net_tx_flushed;
+        elapsed_cycles = end_cycles - start_cycles;
+        cycles_per_write = accepted ? elapsed_cycles / accepted : elapsed_cycles;
+        avg_batch_x100 = flush_delta ? (flushed_delta * 100) / flush_delta : 0;
+        console_printf("%s tx=%lu rx=%lu rx_drained=%u fault=%lu qdrop=%lu activations=%lu batches=%lu avg_batch_x100=%lu ticks=%lu cycles_per_write=%lu checksum=%x\n",
+                       names[m], tx_delta, rx_delta, rx_drained, fault_delta, queue_drop_delta,
+                       activation_delta, flush_delta, avg_batch_x100,
+                       end_tick - start_tick, cycles_per_write, checksum);
+        serial_printf("%s tx=%lu rx=%lu rx_drained=%u fault=%lu qdrop=%lu activations=%lu batches=%lu avg_batch_x100=%lu ticks=%lu cycles_per_write=%lu checksum=%x\n",
+                      names[m], tx_delta, rx_delta, rx_drained, fault_delta, queue_drop_delta,
+                      activation_delta, flush_delta, avg_batch_x100,
+                      end_tick - start_tick, cycles_per_write, checksum);
+    }
+    power_set_mode(old_mode);
+    console_printf("measured counters are kernel software work; mode restored=%s\n", power_mode_name());
+    console_printf("baseline before run: tx=%lu rx=%lu activations=%lu\n",
+                   initial_net.tx_packets, initial_net.rx_packets, initial_power.wakeups);
+    serial_printf("measured counters are kernel software work; mode restored=%s\n", power_mode_name());
+    serial_printf("baseline before run: tx=%lu rx=%lu activations=%lu\n",
+                  initial_net.tx_packets, initial_net.rx_packets, initial_power.wakeups);
+}
+
 static void shell_ps_run(void) {
     sched_dump();
 }
@@ -290,17 +418,16 @@ static void explain_topic(const char *topic) {
     } else if (strcmp(topic, "posix") == 0) {
         shell_write("posix: shell supports path-based ls/cat/write commands and unix-like introspection commands while full userspace/syscall compatibility remains future work\n");
     } else if (strcmp(topic, "power") == 0) {
-        shell_write("power: coalesces keyboard delivery and /net transmit batching to reduce CPU wakeups in balanced and saver modes\n");
+        shell_write("power: compares live /net transmit workloads across performance, balanced, and saver policies with measured counters\n");
+    } else if (strcmp(topic, "cluster") == 0) {
+        shell_write("cluster: VirtIO-Net peers exchange heartbeats, distribute prime-count ranges, and replicate small RAM objects\n");
     } else {
-        shell_write("topics: kernel scheduler trace fs replay proc smp net posix power\n");
+        shell_write("topics: kernel scheduler trace fs replay proc smp net posix power cluster\n");
     }
 }
 
 static void run_workloads_until_idle(void) {
     while (workload_has_active() || sched_has_ready()) {
-        if (trace_replay_active() && trace_replay_failed()) {
-            break;
-        }
         sched_yield();
     }
 }
@@ -347,7 +474,7 @@ static void exec_command(const char *cmd) {
         shell_write("use: man <command>\n");
     } else if (strcmp(cmd, "man") == 0) {
         shell_write("usage: man <topic>\n");
-        shell_write("topics: commands, help, ls, cat, write, open, readfd, writefd, close, fork, execve, run, waitpid, ping, ps, netstat, mouse, power, sim, gui, trace, demo, proc, posix, perf\n");
+        shell_write("topics: commands, help, ls, cat, write, open, readfd, writefd, close, fork, execve, run, waitpid, ping, ps, netstat, mouse, power, sim, cluster, gui, trace, demo, proc, posix, perf\n");
     } else if (strncmp(cmd, "man ", 4) == 0) {
         const char *topic = skip_spaces(cmd + 4);
         if (manual_print(topic, shell_emit_manual) != 0) {
@@ -553,10 +680,16 @@ static void exec_command(const char *cmd) {
     } else if (strcmp(cmd, "power saver") == 0) {
         power_set_mode(POWER_MODE_ENERGY_SAVER);
         shell_power_status();
+    } else if (strcmp(cmd, "power bench") == 0) {
+        shell_power_bench("");
+    } else if (strncmp(cmd, "power bench ", 12) == 0) {
+        shell_power_bench(cmd + 12);
     } else if (strcmp(cmd, "sim") == 0) {
         shell_sim_run("");
     } else if (strncmp(cmd, "sim ", 4) == 0) {
         shell_sim_run(skip_spaces(cmd + 4));
+    } else if (strncmp(cmd, "cluster", 7) == 0 && (cmd[7] == '\0' || cmd[7] == ' ')) {
+        cluster_command(cmd + 7);
     } else if (strncmp(cmd, "net send ", 9) == 0) {
         const char *payload = skip_spaces(cmd + 9);
         if (netfs_write_path("/net/tx", payload) != 0) {
@@ -573,6 +706,18 @@ static void exec_command(const char *cmd) {
             shell_write("net loopback expects 0 or 1\n");
         } else {
             shell_cat_path("/net/config/loopback");
+        }
+    } else if (strcmp(cmd, "net fault status") == 0) {
+        netfs_fault_print_status();
+    } else if (strcmp(cmd, "net fault clear") == 0) {
+        netfs_fault_set(NETFS_FAULT_NONE, 0);
+        netfs_fault_print_status();
+    } else if (strncmp(cmd, "net fault drop-every ", 21) == 0) {
+        u32 every = parse_u32(skip_spaces(cmd + 21));
+        if (netfs_fault_set(NETFS_FAULT_DROP_EVERY, every) != 0) {
+            shell_write("net fault expects drop-every 1..32\n");
+        } else {
+            netfs_fault_print_status();
         }
     } else if (strcmp(cmd, "clear") == 0) {
         console_clear();
@@ -663,6 +808,8 @@ static void exec_command(const char *cmd) {
         shell_write("trace recording stopped\n");
     } else if (strcmp(cmd, "trace list") == 0) {
         trace_list_sessions();
+    } else if (strncmp(cmd, "trace export ", 13) == 0) {
+        trace_export_session(parse_u32(cmd + 13));
     } else if (strncmp(cmd, "replay session ", 15) == 0) {
         trace_replay_session(parse_u32(cmd + 15));
     } else if (strncmp(cmd, "demo record ", 12) == 0) {
@@ -672,14 +819,26 @@ static void exec_command(const char *cmd) {
         } else {
             sched_prepare_replay();
             trace_start_profile(profile);
-            workload_run_profile(profile);
-            run_workloads_until_idle();
+            {
+                u64 parent = trace_cause_push(trace_record(TRACE_EVENT_WORKLOAD, 0,
+                                                           0xBB000000ull | profile, profile));
+                workload_run_profile(profile);
+                run_workloads_until_idle();
+                trace_cause_pop(parent);
+            }
             trace_stop();
             console_printf("demo record profile=%s complete\n", workload_profile_name(profile));
             serial_printf("demo record profile=%s complete\n", workload_profile_name(profile));
         }
     } else if (strncmp(cmd, "demo replay ", 12) == 0) {
-        u32 session_id = parse_u32(cmd + 12);
+        const char *replay_args = skip_spaces(cmd + 12);
+        const char *replay_option = replay_args;
+        u32 session_id = parse_u32(replay_args);
+        int live_faults;
+        while (*replay_option >= '0' && *replay_option <= '9') {
+            replay_option++;
+        }
+        live_faults = strcmp(skip_spaces(replay_option), "live-faults") == 0;
         if (trace_replay_begin(session_id, &replay_info) != 0) {
             console_printf("demo replay: session %u not found\n", session_id);
             serial_printf("demo replay: session %u not found\n", session_id);
@@ -689,10 +848,26 @@ static void exec_command(const char *cmd) {
             trace_replay_end();
         } else {
             sched_prepare_replay();
+            if (replay_info.profile_id == WORKLOAD_PROFILE_NETBURST) {
+                if (live_faults) {
+                    trace_replay_ignore_fault_config();
+                } else {
+                    u32 fault_mode = NETFS_FAULT_NONE;
+                    u32 fault_every = 0;
+                    trace_replay_fault_config(&fault_mode, &fault_every);
+                    netfs_fault_set(fault_mode, fault_every);
+                }
+            }
             console_printf("demo replay session=%u profile=%s\n", session_id, workload_profile_name(replay_info.profile_id));
             serial_printf("demo replay session=%u profile=%s\n", session_id, workload_profile_name(replay_info.profile_id));
-            workload_run_profile(replay_info.profile_id);
-            run_workloads_until_idle();
+            {
+                u64 parent = trace_cause_push(trace_record(TRACE_EVENT_WORKLOAD, 0,
+                                                           0xBB000000ull | replay_info.profile_id,
+                                                           replay_info.profile_id));
+                workload_run_profile(replay_info.profile_id);
+                run_workloads_until_idle();
+                trace_cause_pop(parent);
+            }
             trace_replay_end();
         }
     } else if (strcmp(cmd, "trace stats") == 0) {
@@ -738,6 +913,7 @@ void shell_run(void) {
 
     shell_write("BB> ");
     for (;;) {
+        cluster_poll();
         int ch = shell_read_char();
         if (ch < 0) {
             if (sched_has_ready()) {
@@ -750,10 +926,16 @@ void shell_run(void) {
         if (ch == '\n') {
             shell_putc('\n');
             line[len] = '\0';
-            if (strncmp(line, "demo ", 5) != 0) {
-                trace_record(TRACE_EVENT_SHELL, 0, len, 0);
+            {
+                u64 command_event = 0;
+                u64 previous_cause;
+                if (strncmp(line, "demo ", 5) != 0 && strncmp(line, "trace export ", 13) != 0) {
+                    command_event = trace_record(TRACE_EVENT_SHELL, 0, len, shell_command_hash(line));
+                }
+                previous_cause = trace_cause_push(command_event);
+                exec_command(line);
+                trace_cause_pop(previous_cause);
             }
-            exec_command(line);
             if (sched_has_ready()) {
                 sched_yield();
             }

@@ -58,7 +58,12 @@ isr_common_stub:
     cld
     PUSH_REGS
     mov rdi, rsp
+    ; Interrupts can arrive at any instruction, so the interrupted stack is not
+    ; guaranteed to meet the SysV x86-64 call alignment requirement.
+    mov rbx, rsp
+    and rsp, -16
     call isr_dispatch
+    mov rsp, rbx
     POP_REGS
     add rsp, 16
     iretq

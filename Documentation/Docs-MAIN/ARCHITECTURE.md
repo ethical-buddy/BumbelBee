@@ -1,79 +1,76 @@
-# Architecture And Research Objective
+# Architecture Notes
 
-## Research objective
+This page follows the boot path into the kernel and calls out what each research feature actually does. The short version: BB is a BIOS-booted x86-64 monolithic kernel with a shell, tracing, a small VFS, and several controlled experiments.
 
-The system is a compact 64-bit monolithic operating system that doubles as an execution flight recorder. Its research goal is to show that recording the kernel-visible nondeterministic inputs to execution is sufficient to reproduce system behavior, including exploit-like activity, with deterministic replay.
+## Boot to shell
 
-Primary evaluation metrics:
+1. **Stage 1** is the BIOS boot sector. It loads Stage 2 from the disk image.
+2. **Stage 2** enables A20, reads the BIOS E820 memory map, loads the kernel, installs the early GDT, prepares page tables, enters long mode, and jumps to the kernel entry.
+3. **The kernel** initializes memory accounting, console output, CPU tables, interrupts, timer and input devices, scheduler, trace storage, filesystems, and the shell.
 
-- Recording overhead introduced by tracing
-- Replay fidelity against the original execution
-- Trace storage cost in bytes per second and bytes per session
-- Replay time relative to original execution time
+The VGA boot board advances as the kernel reaches each milestone. Serial prints the same kernel-side phases. The BIOS and Stage 2 handoff happens before C console support is available, so the first visible kernel phase summarizes that earlier work.
 
-## System architecture
+## Main kernel pieces
 
-### Boot pipeline
+### Interrupts and time
 
-1. Stage 1 is a 16-bit BIOS boot sector.
-   It uses BIOS disk services to load stage 2 from disk and transfer control.
-2. Stage 2 starts in real mode.
-   It enables A20, reads the BIOS E820 memory map, loads the kernel image from disk, installs a GDT, enables protected mode and long mode, builds identity-mapped page tables, and jumps to the 64-bit kernel entry point.
-3. Stage 3 is the 64-bit kernel entry.
-   It initializes the monolithic kernel subsystems and enters the shell loop.
+The kernel loads an IDT, remaps the legacy PIC, and receives PIT, keyboard, and mouse interrupts. PIT ticks drive basic accounting and the cluster heartbeat lease. The cluster polls received packets from the shell loop; it is not a preemptive network daemon.
 
-### Kernel subsystem order
+### Tasks, memory, and user mode
 
-The intended initialization order is:
+The scheduler manages a small set of kernel tasks with saved stacks and lifecycle state. The memory manager uses E820 information and a simple page allocation window. Address-space code provides the isolated mapping used by the ring3 demo. This is useful systems groundwork, not a complete process VM, allocator, or POSIX runtime.
 
-1. Boot information intake and physical memory accounting
-2. Console and low-level debugging output
-3. Interrupt controllers and the IDT
-4. Timer and input devices
-5. Scheduler and process model
-6. Replay subsystem
-7. Filesystem and persistent trace storage
-8. Shell and research workloads
+SMP and APIC information can be inspected, but only the bootstrap processor is online in the current configuration.
 
-### Nondeterminism capture model
+### VFS and disk storage
 
-The replay design treats the following as nondeterministic inputs:
+The VFS offers descriptor-style `open`, `read`, `write`, and `close` access to `/trace`, `/bin`, `/net`, and `/proc`. ATA PIO backs the small trace filesystem and seeded executable images. It is not a general-purpose disk filesystem.
 
-- Hardware interrupts and their timing
-- External keyboard input
-- Scheduler decisions and context-switch order
-- I/O completion ordering
-- Page faults and related fault metadata
+## Tracing and replay
 
-Each event is recorded with:
+Trace events carry a sequence ID, PIT tick, task ID, event type, two event-specific values, and a parent cause ID where a relationship is known. Selected shell, IRQ, scheduler, packet, fault, and workload events can be recorded. Sessions include metadata and a sequence hash and can be persisted on disk.
 
-- Monotonic event ID
-- Timestamp
-- Process ID
-- Event type
-- Event-specific metadata
+`demo record` and `demo replay` operate on built-in profiles (`attack`, `sysload`, `lifecycle`, and `netburst`). Replay reruns the workload and compares event sequences, reporting the first divergence. This gives the project a concrete replay experiment, but does not capture and inject every nondeterministic input to replay arbitrary applications or a whole machine.
 
-During replay mode, the system is intended to suppress real nondeterministic inputs and inject recorded events in original order.
+`trace export <id>` prints BBTRACE records. `tools/trace_viewer.py` turns a captured serial log into a standalone HTML event timeline. Cause arrows are shown only when a parent was recorded; the trace is not a complete causal graph.
 
-### Current implementation boundary
+## Two networking paths
 
-Implemented now:
+These are separate on purpose:
 
-- BIOS boot chain into 64-bit long mode
-- E820 memory map handoff
-- VGA and serial console
-- IDT, PIC remap, PIT timer IRQs, PS/2 keyboard IRQs
-- Interactive shell on serial input with kernel command dispatch
-- In-memory trace event capture and session listing
-- Synthetic `attack_sim` and `sysload` research workloads
-- Virtual packet filesystem (`/net`) that models packet transmit/receive/configuration as file operations
-- Unified VFS path model for `/net` and `/proc` with syscall-style open/read/write/close
-- Initial syscall ABI for `open`, `read`, `write`, `close`, `fork`, `execve`, and `waitpid`
+- **NetFS (`/net`)** is an in-kernel loopback model. File reads and writes drive packets, stats, and deterministic drop-every-N faults. Replay and power-bench packet counts refer to this path.
+- **The cluster mesh** is an opt-in legacy VirtIO-Net driver. Two QEMU guests exchange Ethernet frames through host-local UDP endpoints and a small versioned protocol. It supports heartbeat discovery, one distributed prime-count job, and bounded volatile key/value replication.
 
-Planned next:
+The mesh does not provide guest IPv4/TCP, arbitrary task migration, shared virtual memory, persistent object replication, or consensus. It is a useful two-node systems demonstration with deliberately narrow operations.
 
-- Real scheduler and process control blocks
-- Physical page allocator
-- Persistent on-disk block filesystem
-- Replay-mode event injection and fidelity checking
-- Trace viewer and richer experiment metrics
+## Power experiment
+
+The power subsystem batches keyboard delivery and `/net` transmit work under performance, balanced, and saver policies. `power bench [writes]` generates payloads for each policy and reports packet counts, drops, service activations, batch sizes, PIT ticks, guest TSC cycles, and a checksum.
+
+The comparison is live and the payloads are generated at run time. The counters describe software work inside QEMU; they do not measure electrical energy.
+
+## Key interfaces and source map
+
+| Area | Main files |
+| --- | --- |
+| BIOS boot | `boot/stage1.asm`, `boot/stage2.asm` |
+| Kernel startup and console | `kernel/kernel.c`, `kernel/console.c`, `kernel/entry64.asm` |
+| Interrupts and timer | `kernel/idt.c`, `kernel/interrupts.c`, `kernel/pic.c`, `kernel/pit.c` |
+| Scheduler and workloads | `kernel/sched.c`, `kernel/workload.c` |
+| Trace and replay | `kernel/trace.c`, `include/trace.h` |
+| VFS and trace filesystem | `kernel/vfs.c`, `kernel/fs.c`, `kernel/ata.c` |
+| Loopback networking and power policy | `kernel/netfs.c`, `kernel/power.c` |
+| VirtIO mesh | `kernel/virtio_net.c`, `kernel/cluster.c` |
+| Shell and built-in manuals | `kernel/shell.c`, `kernel/manual.c` |
+| Host tools | `scripts/test_cluster_qemu.py`, `tools/trace_viewer.py` |
+
+For line-by-line ownership, see [File Map](FILE_MAP.md). For the command surface and exact examples, see [Command Manual](COMMAND_MANUAL.md).
+
+## Current research questions
+
+- What is the recording cost for the supported workload profiles?
+- Which kernel events are needed to explain a changed replay sequence?
+- How do batching policy and queue size change software service activity?
+- How should the two-node protocol add retries, duplicate handling, and failure recovery without confusing the existing local experiments?
+
+These are open measurements and design tasks, not results that the current prototype claims to have completed.

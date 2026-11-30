@@ -13,5 +13,8 @@ int console_gui_enabled(void);
 void console_scroll(int delta);
 void console_scroll_top(void);
 void console_scroll_bottom(void);
+void console_boot_begin(void);
+void console_boot_progress(u32 phase);
+void console_boot_finish(void);
 
 #endif

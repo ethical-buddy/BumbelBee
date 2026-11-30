@@ -30,15 +30,15 @@ In this kernel, the new VFS layer gives openable descriptors for selected kernel
 
 See:
 
-- [vfs.h](/home/suryansh/Projects/OS/codex/include/vfs.h:1)
-- [vfs.c](/home/suryansh/Projects/OS/codex/kernel/vfs.c:1)
+- [vfs.h](../../../include/vfs.h#L1)
+- [vfs.c](../../../kernel/vfs.c#L1)
 
 ## Open, Read, Write, Close
 
 The syscall-style wrappers live in:
 
-- [syscall.h](/home/suryansh/Projects/OS/codex/include/syscall.h:1)
-- [syscall.c](/home/suryansh/Projects/OS/codex/kernel/syscall.c:1)
+- [syscall.h](../../../include/syscall.h#L1)
+- [syscall.c](../../../kernel/syscall.c#L1)
 
 The important idea is not only the names. It is the shape of the API:
 
@@ -100,7 +100,7 @@ That makes tooling and shell interaction simpler.
 
 Today the kernel has kernel tasks, not fully isolated Unix processes.
 
-See [sched.c](/home/suryansh/Projects/OS/codex/kernel/sched.c:1).
+See [sched.c](../../../kernel/sched.c#L1).
 
 You already have:
 
@@ -110,11 +110,11 @@ You already have:
 - simple waiting behavior
 - shell-visible process listing
 
-You do not yet have:
+The ring3 demo has a dedicated user-mapped window, but BB does not yet have:
 
-- separate user address spaces
+- general per-process user address spaces
 - true `fork` memory semantics
-- ELF-loaded user programs
+- a general ELF program loader and user runtime
 - real user file descriptor inheritance
 
 ## `fork`, `execve`, and `waitpid`
@@ -138,7 +138,7 @@ Full POSIX meaning would require:
 
 Current meaning here:
 
-- start supported built-in execution paths such as the kernel-backed `ping` program
+- the shell can run supported built-in paths, and `run /bin/ring3demo` loads one disk-backed ELF through a dedicated ring3 path
 
 Full POSIX meaning would require:
 
@@ -176,8 +176,8 @@ This is a good example of how a usable system can grow before a full POSIX userl
 
 To move from today’s kernel toward a real POSIX system, the largest missing pieces are:
 
-- true ring3 user execution
-- an ELF loader
+- general ring3 process execution beyond the dedicated demonstration
+- a general ELF loader with arguments, environment, and process setup
 - isolated per-process page tables
 - a stronger VFS with regular files, directories, and permissions
 - a real general-purpose filesystem

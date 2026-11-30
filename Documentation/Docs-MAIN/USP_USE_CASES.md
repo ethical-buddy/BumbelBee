@@ -1,99 +1,46 @@
-# BB USP And Real-World Use Cases
+# What Makes BumbelBee Worth Showing
 
-## What BB Is For
+BumbelBee is a small operating-system project, so its strongest story is not a long feature checklist. It is that the kernel makes a few low-level ideas visible enough to try, inspect, and explain from the same shell.
 
-`BB` is not trying to be a general consumer operating system yet. Its value is that it combines several research-friendly kernel ideas in one small codebase:
+## The main points
 
-- deterministic tracing and replay-oriented instrumentation
-- "everything is a file" style namespace design extended to networking
-- explicit privilege-transition and address-space experimentation
-- power-aware wakeup reduction that is visible inside the kernel
-- a compact codebase that is practical to read, explain, and modify
+### 1. A trace you can replay and inspect
 
-That combination is the main USP.
+BB records selected events and can rerun several built-in workloads against their recorded event sequence. If behavior changes, replay reports the first mismatch. Sessions can be stored on disk and exported to an HTML timeline with task lanes and cause arrows.
 
-## Core USP
+That makes the project useful for explaining how a trace is formed and how a controlled workload changes. The boundary matters: replay covers selected profiles, not arbitrary software or every hardware input.
 
-### 1. Networking as files
+### 2. Network experiments use the file interface
 
-`BB` extends the file model into the network path:
+The `/net` tree gives the loopback packet experiment familiar file operations. Write a payload to `/net/tx`, read `/net/rx/queue`, and inspect `/net/stats`. The shell can inject a repeatable packet-loss rule and record the result.
 
-- transmit through `/net/tx`
-- inject receive traffic through `/net/rx/inject`
-- inspect counters through `/net/stats`
-- inspect queued traffic through `/net/rx/queue`
+The separate two-node mesh uses VirtIO Ethernet. `/net` traffic does not travel over that mesh; keeping the two paths distinct makes each experiment easier to interpret.
 
-This is useful because it makes networking observable and scriptable through the same interface style as the rest of the system.
+### 3. The batching tradeoff is visible
 
-### 2. Trace-first kernel design
+`power perf`, `power balanced`, and `power saver` change when keyboard and `/net` work is flushed. `power bench` generates payloads at run time and compares packet and service counters under all three modes.
 
-The kernel is built to record what happened, not just to run code. That matters for:
+This is a practical way to discuss latency versus fewer software service activations. It is not an electrical power meter, and the project does not claim watts saved.
 
-- debugging race conditions
-- replay and behavior reconstruction
-- teaching operating-system internals
-- exploit-path inspection and system forensics
+### 4. A small job actually crosses a guest boundary
 
-### 3. Visible power policy
+Two QEMU guests can discover each other, divide the built-in prime-counting job, and copy a small object into peer RAM. That gives a screen recording a visible remote worker and a returned result.
 
-Most systems hide power policy inside firmware, drivers, or a large scheduler stack. `BB` exposes it directly:
+The mesh is an early prototype: one job format, a bounded volatile object cache, and a local QEMU link. It does not migrate arbitrary processes, share memory directly, or provide persistent distributed storage.
 
-- performance mode
-- balanced mode
-- energy-saver mode
+### 5. The boot sequence is part of the demo
 
-The user can see how batching changes wakeups, packet flushes, and interactivity. That makes it useful for research and demonstration.
+The colored VGA phase board and serial milestones make the BIOS-to-shell startup visible. It gives a useful starting point before opening the shell and running experiments.
 
-### 4. Small enough to explain
+## Who might use it
 
-The project is intentionally compact. That makes it suitable for:
+- Students following a boot chain, interrupt path, scheduler, VFS, or trace implementation.
+- Kernel hobbyists who want a compact codebase for experimenting with system interfaces.
+- Systems classes that need a live example of tracing, batching, packet faults, and a narrow distributed job.
+- Presenters who want to show both implementation and the output produced by actual guest runs.
 
-- OS education
-- interview and presentation demos
-- architecture experiments
-- rapid prototyping of kernel ideas
+## How to describe it
 
-## Real-World Problems It Helps Explore
+**In one sentence:** BumbelBee is a small x86-64 research OS that makes tracing, file-modeled networking, batching policy, and a two-guest QEMU experiment visible from its kernel shell.
 
-### Debugging nondeterministic failures
-
-When bugs depend on timing, interrupts, or scheduler order, normal logs are often not enough. `BB` is structured to capture those execution details in a trace-oriented way.
-
-### Building explainable systems
-
-Many kernels are powerful but too large to teach quickly. `BB` is useful when you need a system where each subsystem can be explained clearly: boot, GDT, IDT, paging, scheduler, VFS, tracing, and file-modeled networking.
-
-### Studying latency versus efficiency tradeoffs
-
-The power subsystem makes it easy to demonstrate a real engineering tradeoff:
-
-- immediate processing gives better latency
-- batching reduces wakeups and wasted CPU work
-
-This is relevant for edge devices, lab systems, appliance-style workloads, and embedded control surfaces.
-
-### Researching alternative kernel interfaces
-
-`BB` is useful for testing nonstandard ideas such as:
-
-- packets as files
-- trace-aware shell workflows
-- unified virtual namespaces for system state
-- low-level replay and instrumentation hooks
-
-## Where BB Could Be Used
-
-- operating-systems education
-- kernel research prototypes
-- cyber range or exploit-lab demos
-- embedded and appliance-style control consoles
-- observability-first experimental systems
-- presentations where the internals need to be visible and explainable
-
-## How To Explain The Project In One Short Paragraph
-
-`BB` is a small x86_64 research kernel that combines tracing, replay-oriented instrumentation, file-modeled networking, and power-aware event coalescing in one explainable operating-system codebase. It is useful as a teaching kernel, a systems-research platform, and a demonstration OS for alternative kernel interface ideas.
-
-## How To Explain The Project In One Sentence
-
-`BB` is an explainable research OS that treats system behavior, networking, and power policy as first-class, inspectable kernel objects.
+**In a paragraph:** BB boots from a BIOS image into a 64-bit monolithic kernel. It records selected kernel events and replays controlled workloads, exposes a loopback packet model through `/net`, and compares live batching counters across three policies. An optional VirtIO mesh connects two QEMU guests so they can divide a prime-counting job and replicate a small object in RAM. The prototype is deliberately narrow, and its docs distinguish measured behavior from features that are still planned.

@@ -17,6 +17,7 @@
 struct net_packet {
     u64 packet_id;
     u64 ticks;
+    u64 cause_event_id;
     u32 len;
     u8 data[NETFS_MAX_PAYLOAD];
 };
@@ -28,6 +29,9 @@ static u32 rx_count;
 static u32 tx_head;
 static u32 tx_count;
 static u32 tx_pending_bytes;
+static u32 fault_packet_index;
+static u32 experiment_packet_index;
+static int experiment_active;
 static u64 next_packet_id;
 static struct netfs_stats stats;
 
@@ -86,6 +90,7 @@ static void enqueue_rx_packet(const u8 *data, u32 len) {
     pkt = &rx_queue[slot];
     pkt->packet_id = next_packet_id++;
     pkt->ticks = pit_ticks();
+    pkt->cause_event_id = trace_cause_current();
     pkt->len = len;
     if (len) {
         memcpy(pkt->data, data, len);
@@ -95,15 +100,40 @@ static void enqueue_rx_packet(const u8 *data, u32 len) {
     stats.rx_bytes += len;
     stats.queue_depth = rx_count;
     stats.last_packet_id = pkt->packet_id;
-    trace_record(TRACE_EVENT_NET, 0, NET_EVENT_RX, pkt->packet_id);
+    trace_record(TRACE_EVENT_NET, 0, NET_EVENT_RX,
+                 experiment_active ? experiment_packet_index : pkt->packet_id);
 }
 
-static void transmit_now(const u8 *data, u32 len) {
+static void transmit_now(const u8 *data, u32 len, u64 packet_id) {
+    u64 previous_cause;
+    u64 tx_event_id;
+    (void)packet_id;
     stats.tx_packets++;
     stats.tx_bytes += len;
-    trace_record(TRACE_EVENT_NET, 0, NET_EVENT_TX, len);
+    tx_event_id = trace_record(TRACE_EVENT_NET, 0, NET_EVENT_TX, len);
     if (stats.loopback_enabled) {
-        enqueue_rx_packet(data, len);
+        if (experiment_active) {
+            experiment_packet_index++;
+            fault_packet_index = experiment_packet_index;
+        } else if (stats.fault_mode == NETFS_FAULT_DROP_EVERY && stats.fault_every) {
+            fault_packet_index++;
+        }
+        previous_cause = trace_cause_push(tx_event_id);
+        if (stats.fault_mode == NETFS_FAULT_DROP_EVERY && stats.fault_every) {
+            u32 sequence = experiment_active ? experiment_packet_index : fault_packet_index;
+            int drop = (sequence % stats.fault_every) == 0;
+            u64 fault_event = trace_record(TRACE_EVENT_FAULT, 0, sequence, drop ? 1 : 0);
+            if (drop) {
+                stats.fault_dropped_packets++;
+            } else {
+                u64 previous_fault_cause = trace_cause_push(fault_event);
+                enqueue_rx_packet(data, len);
+                trace_cause_pop(previous_fault_cause);
+            }
+        } else {
+            enqueue_rx_packet(data, len);
+        }
+        trace_cause_pop(previous_cause);
     }
 }
 
@@ -120,6 +150,7 @@ static int enqueue_tx_packet(const u8 *data, u32 len) {
     pkt = &tx_queue[slot];
     pkt->packet_id = next_packet_id++;
     pkt->ticks = pit_ticks();
+    pkt->cause_event_id = trace_cause_current();
     pkt->len = len;
     if (len) {
         memcpy(pkt->data, data, len);
@@ -136,7 +167,9 @@ static void flush_tx_queue(void) {
     u32 flushed_bytes = 0;
     while (tx_count) {
         struct net_packet *pkt = &tx_queue[tx_head];
-        transmit_now(pkt->data, pkt->len);
+        u64 previous_cause = trace_cause_push(pkt->cause_event_id);
+        transmit_now(pkt->data, pkt->len, pkt->packet_id);
+        trace_cause_pop(previous_cause);
         flushed_packets++;
         flushed_bytes += pkt->len;
         tx_head = (tx_head + 1) % NETFS_QUEUE_CAP;
@@ -151,6 +184,14 @@ void netfs_flush_tx(void) {
     flush_tx_queue();
 }
 
+u32 netfs_discard_rx_queue(void) {
+    u32 discarded = rx_count;
+    rx_head = 0;
+    rx_count = 0;
+    stats.queue_depth = 0;
+    return discarded;
+}
+
 void netfs_init(void) {
     memset(rx_queue, 0, sizeof(rx_queue));
     memset(tx_queue, 0, sizeof(tx_queue));
@@ -162,6 +203,11 @@ void netfs_init(void) {
     tx_pending_bytes = 0;
     next_packet_id = 1;
     stats.loopback_enabled = 1;
+    stats.fault_mode = NETFS_FAULT_NONE;
+    stats.fault_every = 0;
+    fault_packet_index = 0;
+    experiment_packet_index = 0;
+    experiment_active = 0;
 }
 
 void netfs_list(const char *path) {
@@ -172,6 +218,7 @@ void netfs_list(const char *path) {
         both_write("  explain\n");
         both_write("  rx/\n");
         both_write("  config/\n");
+        both_write("  fault\n");
         return;
     }
     if (path_eq(path, "/net/rx") || path_eq(path, "/net/rx/")) {
@@ -184,6 +231,7 @@ void netfs_list(const char *path) {
     if (path_eq(path, "/net/config") || path_eq(path, "/net/config/")) {
         both_write("/net/config\n");
         both_write("  loopback\n");
+        both_write("  fault\n");
         return;
     }
     console_printf("ls: unsupported path %s\n", path);
@@ -226,7 +274,9 @@ int netfs_write_path(const char *path, const char *data) {
     }
     if (path_eq(path, "/net/tx")) {
         if (power_get_mode() == POWER_MODE_PERFORMANCE) {
-            transmit_now((const u8 *)data, (u32)len);
+            power_note_net_enqueued((u32)len);
+            transmit_now((const u8 *)data, (u32)len, next_packet_id++);
+            power_note_net_flushed(1, (u32)len);
         } else {
             if (enqueue_tx_packet((const u8 *)data, (u32)len) != 0) {
                 flush_tx_queue();
@@ -268,17 +318,31 @@ int netfs_render_path(const char *path, char *buf, u32 cap, u32 *written) {
         pos = append_u64_dec(buf, cap, pos, stats.rx_bytes);
         pos = append_str(buf, cap, pos, " dropped=");
         pos = append_u64_dec(buf, cap, pos, stats.dropped_packets);
+        pos = append_str(buf, cap, pos, " fault_dropped=");
+        pos = append_u64_dec(buf, cap, pos, stats.fault_dropped_packets);
         pos = append_str(buf, cap, pos, " queue_depth=");
         pos = append_u64_dec(buf, cap, pos, rx_count);
         pos = append_str(buf, cap, pos, " tx_pending=");
         pos = append_u64_dec(buf, cap, pos, tx_count);
         pos = append_str(buf, cap, pos, " loopback=");
         pos = append_u64_dec(buf, cap, pos, stats.loopback_enabled);
+        pos = append_str(buf, cap, pos, " fault_mode=");
+        pos = append_u64_dec(buf, cap, pos, stats.fault_mode);
+        pos = append_str(buf, cap, pos, " fault_every=");
+        pos = append_u64_dec(buf, cap, pos, stats.fault_every);
         pos = append_str(buf, cap, pos, " last_packet=");
         pos = append_u64_dec(buf, cap, pos, stats.last_packet_id);
         pos = append_char(buf, cap, pos, '\n');
     } else if (path_eq(path, "/net/config/loopback")) {
         pos = append_u64_dec(buf, cap, pos, stats.loopback_enabled);
+        pos = append_char(buf, cap, pos, '\n');
+    } else if (path_eq(path, "/net/config/fault")) {
+        if (stats.fault_mode == NETFS_FAULT_DROP_EVERY) {
+            pos = append_str(buf, cap, pos, "drop-every=");
+            pos = append_u64_dec(buf, cap, pos, stats.fault_every);
+        } else {
+            pos = append_str(buf, cap, pos, "none");
+        }
         pos = append_char(buf, cap, pos, '\n');
     } else if (path_eq(path, "/net/explain")) {
         pos = append_str(buf, cap, pos, "netfs: packet i/o is modeled as files under /net.\n");
@@ -346,4 +410,43 @@ void netfs_power_tick(void) {
     if (power_get_mode() != POWER_MODE_PERFORMANCE && tx_count) {
         flush_tx_queue();
     }
+}
+
+int netfs_fault_set(u32 mode, u32 every) {
+    if (mode == NETFS_FAULT_NONE) {
+        stats.fault_mode = NETFS_FAULT_NONE;
+        stats.fault_every = 0;
+        fault_packet_index = 0;
+        return 0;
+    }
+    if (mode != NETFS_FAULT_DROP_EVERY || every == 0 || every > 32) {
+        return -1;
+    }
+    stats.fault_mode = mode;
+    stats.fault_every = every;
+    fault_packet_index = 0;
+    return 0;
+}
+
+void netfs_fault_begin_experiment(void) {
+    fault_packet_index = 0;
+    experiment_packet_index = 0;
+    experiment_active = 1;
+}
+
+void netfs_fault_end_experiment(void) {
+    experiment_active = 0;
+}
+
+void netfs_fault_record_config(void) {
+    u64 packed = ((u64)stats.fault_mode << 32) | stats.fault_every;
+    trace_record(TRACE_EVENT_FAULT, 0, TRACE_FAULT_CONFIG_TAG, packed);
+}
+
+void netfs_fault_print_status(void) {
+    const char *name = stats.fault_mode == NETFS_FAULT_DROP_EVERY ? "drop-every" : "none";
+    console_printf("net fault mode=%s every=%u packets=%u injected_drops=%lu\n",
+                   name, stats.fault_every, fault_packet_index, stats.fault_dropped_packets);
+    serial_printf("net fault mode=%s every=%u packets=%u injected_drops=%lu\n",
+                  name, stats.fault_every, fault_packet_index, stats.fault_dropped_packets);
 }

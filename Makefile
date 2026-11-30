@@ -50,7 +50,9 @@ KERNEL_C_SRCS := \
 	$(KERNEL_DIR)/syscall.c \
 	$(KERNEL_DIR)/usermode.c \
 	$(KERNEL_DIR)/shell.c \
-	$(KERNEL_DIR)/workload.c
+	$(KERNEL_DIR)/workload.c \
+	$(KERNEL_DIR)/virtio_net.c \
+	$(KERNEL_DIR)/cluster.c
 
 KERNEL_ASM_SRCS := \
 	$(KERNEL_DIR)/entry64.asm \
@@ -61,7 +63,7 @@ KERNEL_ASM_SRCS := \
 KERNEL_C_OBJS := $(patsubst $(KERNEL_DIR)/%.c,$(BUILD_DIR)/%.o,$(KERNEL_C_SRCS))
 KERNEL_ASM_OBJS := $(patsubst $(KERNEL_DIR)/%.asm,$(BUILD_DIR)/%.o,$(KERNEL_ASM_SRCS))
 
-.PHONY: all clean run qemu run-window window debug
+.PHONY: all clean run qemu run-window window debug cluster-node1 cluster-node2 test-cluster
 
 all: $(BUILD_DIR)/os-image.bin
 
@@ -99,6 +101,17 @@ run-window window: $(BUILD_DIR)/os-image.bin
 
 debug: $(BUILD_DIR)/os-image.bin
 	qemu-system-x86_64 -drive file=$(BUILD_DIR)/os-image.bin,format=raw,if=ide -serial stdio -display curses -no-reboot -s -S
+
+# Run in two host terminals. The UDP socket backend forms a local point-to-point
+# Ethernet link between guest VirtIO devices; snapshot protects the shared image.
+cluster-node1: $(BUILD_DIR)/os-image.bin
+	qemu-system-x86_64 -m 128M -drive file=$(BUILD_DIR)/os-image.bin,format=raw,if=ide,snapshot=on -serial stdio -display gtk,zoom-to-fit=on -no-reboot -netdev socket,id=mesh0,udp=127.0.0.1:4455,localaddr=127.0.0.1:4454 -device virtio-net-pci,disable-modern=on,netdev=mesh0,mac=52:54:00:bb:00:01
+
+cluster-node2: $(BUILD_DIR)/os-image.bin
+	qemu-system-x86_64 -m 128M -drive file=$(BUILD_DIR)/os-image.bin,format=raw,if=ide,snapshot=on -serial stdio -display gtk,zoom-to-fit=on -no-reboot -netdev socket,id=mesh0,udp=127.0.0.1:4454,localaddr=127.0.0.1:4455 -device virtio-net-pci,disable-modern=on,netdev=mesh0,mac=52:54:00:bb:00:02
+
+test-cluster: $(BUILD_DIR)/os-image.bin
+	python3 scripts/test_cluster_qemu.py
 
 clean:
 	rm -rf $(BUILD_DIR)

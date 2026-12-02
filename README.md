@@ -5,14 +5,14 @@
 ## Project walkthrough
 
 <div align="center">
-  <video src="BB-explanation-in6min.mp4" width="848" controls autoplay playsinline preload="metadata">
-    Your browser does not support inline playback. <a href="BB-explanation-in6min.mp4">Open the six-minute BumbelBee walkthrough.</a>
-  </video>
+  <a href="BB-explanation-in6min.mp4">
+    <img src="assets/bumbelbee-preview.gif" alt="Animated preview of BumbelBee booting and showing its trace replay demo" width="720">
+  </a>
 </div>
 
-<p align="center"><a href="BB-explanation-in6min.mp4">Open or download the video</a> · 6 minutes · audio included</p>
+<p align="center"><a href="BB-explanation-in6min.mp4"><strong>▶ Watch the full six-minute walkthrough</strong></a> · audio included</p>
 
-The player is centered, has audio enabled, and includes browser controls for volume and full screen. Browsers may block autoplay with sound; if playback does not start automatically, press play. GitHub's README renderer may remove inline `<video>` markup, so the centered link above also opens the MP4 in GitHub's media viewer.
+The preview animates through the kernel's trace/replay demo. Click it or the link below to open the full video with sound.
 
 BumbelBee (BB) boots from a BIOS disk image into a 64-bit monolithic kernel and an interactive shell. The project is intentionally small enough to follow from the boot sector to the shell, but it has enough working subsystems to run experiments instead of only printing a boot banner.
 

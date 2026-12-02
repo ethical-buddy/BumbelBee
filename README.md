@@ -2,6 +2,18 @@
 
 **A small x86-64 research OS for making kernel behavior visible.**
 
+## Project walkthrough
+
+<div align="center">
+  <video src="BB-explanation-in6min.mp4" width="848" controls autoplay playsinline preload="metadata">
+    Your browser does not support inline playback. <a href="BB-explanation-in6min.mp4">Open the six-minute BumbelBee walkthrough.</a>
+  </video>
+</div>
+
+<p align="center"><a href="BB-explanation-in6min.mp4">Open or download the video</a> · 6 minutes · audio included</p>
+
+The player is centered, has audio enabled, and includes browser controls for volume and full screen. Browsers may block autoplay with sound; if playback does not start automatically, press play. GitHub's README renderer may remove inline `<video>` markup, so the centered link above also opens the MP4 in GitHub's media viewer.
+
 BumbelBee (BB) boots from a BIOS disk image into a 64-bit monolithic kernel and an interactive shell. The project is intentionally small enough to follow from the boot sector to the shell, but it has enough working subsystems to run experiments instead of only printing a boot banner.
 
 The main idea is simple: record selected kernel events, rerun a few controlled workloads, and make it possible to see where two runs stop matching. Alongside that, BB explores networking through files, wakeup reduction through batching, and a two-guest QEMU mesh that can share a small computation and volatile RAM objects.
